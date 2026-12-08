@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
-  <title>Half Marathon · Berlin · 04.10.26</title>
+  <title>Marathon · Berlin · 26.09.27</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -284,11 +284,13 @@
 const { useState, useEffect, useMemo, useRef } = React;
 
 /* ───────── DATES ───────── */
-const WEEK1_START = new Date("2026-05-25");
-const RACE_DATE   = new Date("2026-10-04");
+/* Local midnight, not UTC: new Date("YYYY-MM-DD") is UTC midnight, which in
+   Berlin is 01:00, so every Monday used to count as the previous week. */
+const WEEK1_START = new Date(2026, 11, 7);   // Mon 7 Dec 2026
+const RACE_DATE   = new Date(2027, 8, 26);   // Sun 26 Sep 2027, Berlin Marathon
 const TODAY       = new Date();
 TODAY.setHours(0,0,0,0);
-const DTR = Math.max(0, Math.floor((RACE_DATE - TODAY) / 86400000));
+const DTR = Math.max(0, Math.round((RACE_DATE - TODAY) / 86400000));  // round: DST makes some days 23h/25h
 const STORAGE_PREFIX = "hm2025_";
 
 function runDate(week, day){
@@ -307,6 +309,17 @@ function weekRange(weekNum){
   const ed = e.toLocaleDateString("en-GB",{day:"numeric", month:"short"});
   return sameMonth ? `${sd}–${ed}` : `${s.toLocaleDateString("en-GB",{day:"numeric",month:"short"})} – ${ed}`;
 }
+/* Plan identity. Completed-run ticks and notes are stored per plan, so the
+   marathon plan's week numbers never inherit the 2026 half-marathon ticks. */
+const PLAN_ID = "m27";
+const planKey = (w, d) => `${PLAN_ID}-${w}-${d}`;
+/* Plan week (1..WEEKS.length) a calendar date falls in, or 0 if outside the plan. */
+function weekOfDate(date){
+  const d = new Date(date); d.setHours(0,0,0,0);
+  const days = Math.round((d - WEEK1_START) / 86400000);
+  const w = Math.floor(days / 7) + 1;
+  return (days >= 0 && w <= WEEKS.length) ? w : 0;
+}
 function isToday(d){ const x=new Date(d); x.setHours(0,0,0,0); return x.getTime()===TODAY.getTime(); }
 function isPast(d){ const x=new Date(d); x.setHours(0,0,0,0); return x.getTime()<TODAY.getTime(); }
 
@@ -316,6 +329,9 @@ function watchCfg(i, t){
   /* Split sessions change ratio mid-run, so a single derived set count would
      contradict the breakdown in the note. Let the note speak instead. */
   if (/\bthen\b/i.test(i)) return null;
+  /* "4 × 6 min steady / 2 min walk" and the 5K/10K tests state their own
+     structure; deriving a set count from the session length would contradict it. */
+  if (/×|test/i.test(i)) return null;
   const parseSecs = s => { const m=s.match(/(\d+)\s*min/); if(m) return +m[1]*60; const x=s.match(/(\d+)\s*s/); return x?+x[1]:null; };
   const slash = i.indexOf("/");
   if (slash < 0) return null;
@@ -338,104 +354,286 @@ function watchCfg(i, t){
 
 /* ───────── DATA (unchanged) ───────── */
 const PHASE_COLOR = {
-  Foundation:"#5EC95A", Build:"#4DB8F5",
-  Endurance:"#F5A028", Taper:"#D4A96A", "Race Week":"#FF5A35",
-  Interrupted:"#7A7A7A", "Final build":"#FF5A35",
-  "Re-entry":"#5EC95A", "Base build":"#4DB8F5", "Goal pace":"#FF5A35", Peak:"#FFBA4D"
+  Restart:"#5EC95A", Base:"#4DB8F5", "Half build":"#B89AC7", "Spring half":"#FF8060",
+  Recover:"#7A7A7A", "Marathon base":"#3FB8A8", "Marathon build":"#F5A028",
+  Peak:"#FFBA4D", Taper:"#D4A96A", "Race Week":"#FF5A35"
 };
 
-const WEEK_TEMPLATE = [
-  {day:"Mon",type:"gym",     label:"Upper Body Gym",       detail:"Holmes Place · chest, back, shoulders · hip thrusts · TKE bands"},
-  {day:"Tue",type:"run",     label:"Run Day 1",            detail:"Intervals · Duramo SL2 · Zone 2 · Prehab after"},
-  {day:"Wed",type:"optional",label:"German Class",         detail:"Easy bike ride or 15 min walk after class. No gym."},
-  {day:"Thu",type:"run",     label:"Run Day 2",            detail:"Intervals · Duramo SL2 · Zone 2 · Prehab after"},
-  {day:"Fri",type:"cross",   label:"Beat81 · Spinning",    detail:"Zone 2 ride · 45–50 min · HR 115–135 bpm"},
-  {day:"Sat",type:"longrun", label:"Long Run",             detail:"Duramo SL2 · Zone 2 · Prehab after · longest session"},
-  {day:"Sun",type:"cross",   label:"Bollywood / Hyrox / Yoga", detail:"Pick one · Holmes Place or home · active recovery, never hard legs"},
+/* Standing routine for days the plan has no run on. Days WITH a run come from
+   WEEKS, so the "This week" tab follows the plan as it grows from 3 to 5 runs. */
+const OFF_DAYS = {
+  Mon:{type:"gym",      label:"Strength A · no run",        detail:"Hips, calves, core — Prehab tab. The day after the long run stays off your legs."},
+  Tue:{type:"optional", label:"Rest or cross-training",     detail:"Easy on the legs. Never hard the day before a run."},
+  Wed:{type:"cross",    label:"Dance or boxing — or rest",  detail:"Counts as leg load: jumps and footwork hit the same calves and tendons as running."},
+  Thu:{type:"optional", label:"Rest or cross-training",     detail:"Easy on the legs."},
+  Fri:{type:"gym",      label:"Strength B · or rest",       detail:"Hips, calves with inversion bias, core — Prehab tab. Skip it if the legs are tired."},
+  Sat:{type:"optional", label:"Rest or easy cross",         detail:"Nothing hard on your legs the day before the long run. No skating or bouldering from August."},
+  Sun:{type:"optional", label:"Rest",                       detail:"Walk, mobility, sleep."},
+};
+/* Milestones shown as a countdown on the "This week" tab (week, day). */
+const MILESTONES = [
+  {w:8,  d:"Sun", t:"5K test",               s:"End of a lighter week · your first 2027 benchmark"},
+  {w:16, d:"Sun", t:"10K test",              s:"Sets the spring-half target"},
+  {w:19, d:"Sun", t:"Spring half",           s:"Placeholder date · tell Claude your race and it moves"},
+  {w:30, d:"Sun", t:"End-of-June checkpoint", s:"Quiet tendons through June → the 60–65 km peak"},
+  {w:39, d:"Sun", t:"Longest run · 32 km",   s:"Or 4 hours · full dress rehearsal"},
+  {w:42, d:"Sun", t:"Berlin Marathon",       s:"42.195 km · limit 6:15"},
 ];
+function dayPlan(date){
+  const name = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(date).getDay()];
+  const w = weekOfDate(date);
+  const run = w ? WEEKS[w-1].runs.find(r => r.d === name) : null;
+  if (!run) return {day:name, ...OFF_DAYS[name]};
+  const km = run.km && run.km !== "—" ? run.km.replace("~","") + " · " : "";
+  const type = run.km === "—" ? "gym" : (name === "Sun" || run.i.includes("RACE")) ? "longrun" : "run";
+  return {day:name, type, label:run.i, detail:`${km}${run.t} · week ${w} · ${WEEKS[w-1].phase}`};
+}
 
 const WEEKS = [
-  {w:1, phase:"Foundation",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"30s run / 120s walk",t:"20 min",km:"~1.5km",n:"First official run. Easy. Note shin response."},
-    {d:"Thu",i:"30s run / 120s walk + strides",t:"24 min",km:"~1.7km",n:"After your intervals, walk 2 min, then 4 × 15s strides on flat ground (controlled-fast, not sprint), walk 60s between each. Strides build form — short enough not to stress shins."},
-    {d:"Sat",i:"30s run / 90s walk", t:"25 min",km:"~2.2km",n:"First long run. Zone 2 only."}]},
-  {w:2, phase:"Foundation",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"30s run / 120s walk",t:"22 min",km:"~1.8km",n:"Consistency over speed."},
-    {d:"Thu",i:"30s run / 90s walk + strides", t:"28 min",km:"~2.2km",n:"First interval upgrade. After intervals: 4 × 15s strides, full recovery between. Watch shins."},
-    {d:"Sat",i:"30s run / 90s walk", t:"38 min",km:"~3.5km",n:"Biggest run yet — and your rehearsal for next Sunday's 5K. After the intervals, finish with 2 min continuous Zone 2 running. First taste of running without a walk break."}]},
-  {w:3, phase:"Foundation",shoe:"Duramo SL2",deload:false,tuneup:"SOLO 5K",runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"20 min",km:"~1.8km",n:"Sharpening week begins. Slightly lighter — saving legs for Sunday."},
-    {d:"Thu",i:"rest",               t:"—",      km:"—",     n:"⚕️ Modified — Health hold. Shins and Achilles sore after Tuesday. Full rest today is the highest-value thing you can do. Walk, stretch calves gently, ice shins 10 min if tender. No running."},
-    {d:"Sat",i:"rest",               t:"—",      km:"—",     n:"⚕️ Rest — official race cancelled (oak processionary moth in the area), so no shakeout pressure. Keep the legs fresh. Light walk, gentle calf stretches, hydrate."},
-    {d:"Sun",i:"Optional Solo 5K",   t:"~45 min",km:"5.0km",  n:"❌ Race cancelled (dangerous moth in the area) — but the milestone is still yours. 5 days fresh since Tuesday. Shin check first: if 80%+ fine, run your own 5K on your terms — no 4:30 AM alarm, no crowd. FORMAT: 5 min brisk-walk warmup, then ~17 rounds of 45s/90s to cover the first 4km (Zone 2, conversational — no surges). At 4km, shin check again: if quiet, drop the walk breaks and run the last 1km continuous (~6:45–7:00/km). If shins ache, finish the last km on intervals too. First time covering 5K distance — log it and own it. If shins tender at the start, rest today; the goal waits for you. Strong when the day comes."}]},
-  {w:4, phase:"Foundation",shoe:"Duramo SL2",deload:true,runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"22 min",km:"~2.0km",n:"Recovery week after Sunday's 6km solo effort. Easy intervals only — keep HR in Zone 1/2. How are the shins?"},
-    {d:"Thu",i:"45s run / 90s walk + strides", t:"24 min",km:"~2.0km",n:"Focus on posture. After intervals: 4 × 15s strides, full recovery."},
-    {d:"Sat",i:"45s run / 90s walk", t:"28 min",km:"~2.6km",n:"Easy deload long run. Body is absorbing the big Sunday run. Bank the rest — do NOT chase distance this week."}]},
-  {w:5, phase:"Build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"60s run / 90s walk", t:"28 min",km:"~2.8km",n:"60s intervals — your race ratio begins."},
-    {d:"Thu",i:"60s run / 90s walk + strides", t:"32 min",km:"~3.0km",n:"After intervals: 5 × 15s strides. Kickboxing/Bollywood unlocked after this."},
-    {d:"Sat",i:"60s run / 90s walk + finisher", t:"48 min",km:"~5.0km",n:"You've already covered 6km solo — so this isn't about distance, it's about doing it CLEAN. Whole run easy Zone 2, last 5 min continuous. The opposite of your solo run: no Zone 4, no surges. Prove you can go long and stay calm."}]},
-  {w:6, phase:"Build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"75s run / 90s walk", t:"30 min",km:"~3.2km",n:"Bumped to 75s — you're ready for it."},
-    {d:"Thu",i:"90s run / 90s walk + strides", t:"34 min",km:"~3.5km",n:"First 90s intervals. Walk fully between — no cheating the rest. Finish with 5 × 15s strides."},
-    {d:"Sat",i:"75s run / 90s walk + finisher", t:"58 min",km:"~6.0km",n:"Matches your solo 6km — but this time one clean session, controlled the whole way. Last 6 min continuous Zone 2. Conversational throughout: if you can't talk, slow down."}]},
-  {w:7, phase:"Build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"90s run / 75s walk", t:"30 min",km:"~3.4km",n:"Rest is getting shorter — this is intentional."},
-    {d:"Thu",i:"90s run / 75s walk + strides", t:"36 min",km:"~3.8km",n:"6 × 15s strides after intervals."},
-    {d:"Sat",i:"90s run / 90s walk + finisher", t:"62 min",km:"~6.8km",n:"New longest run — past your solo 6km, and done properly. Last 8 min continuous Zone 2. Enjoy it, but keep HR out of Zone 4."}]},
-  {w:8, phase:"Re-entry",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"Rest", t:"—", km:"—", n:"Rest — Tue and Thu already passed this week, and you're fresh off illness. Nothing to make up. We begin Saturday."},
-    {d:"Thu",i:"Rest", t:"—", km:"—", n:"Still resting, zero guilt. Bank it all for one gentle run back."},
-    {d:"Sat",i:"30s run / 90s walk", t:"34 min",km:"~4.0km",n:"Welcome back — 4km, and that's the CAP, not a target. Three weeks off means detrained tissues, so: easy Zone 2, every walk break, quick light steps. And since heat knocked you down last time — run early morning or after sunset, drink water before you head out, and if you feel dizzy, chilled, or stop sweating, walk home immediately. Finish with energy to spare."}]},
-  {w:9, phase:"Re-entry",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"30s run / 90s walk", t:"26 min",km:"~3.0km",n:"Second run back. Nose-breathing easy — if you can't chat, slow down. Quick, light steps for the shins. Beat the heat: early or late, never midday."},
-    {d:"Thu",i:"30s run / 90s walk", t:"30 min",km:"~3.5km",n:"A boring body-check, not a test. How did the shins respond to Tuesday? Walk breaks are the plan, never a weakness."},
-    {d:"Sat",i:"30s run / 90s walk", t:"39 min",km:"~4.5km",n:"Longest of the week. Time on feet, not speed. Shins quiet and energy good? Then the body is truly back and next week we build."}]},
-  {w:10,phase:"Base build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"37 min",km:"~4.0km",n:"Load bumped as requested — 45s run blocks and a longer midweek. Three run days, three real recovery days: that's the structure now, and it's a good one. Early morning or after sunset only."},
-    {d:"Thu",i:"45s run / 90s walk", t:"42 min",km:"~4.5km",n:"The midweek runs carry more weight now that there are only three. How did the shins feel after Tuesday? Any front-of-shin ache means shorten this one, no ego. Quick light feet."},
-    {d:"Sat",i:"45s run / 90s walk", t:"61 min",km:"~6.5km",n:"⚕️ Trimmed from 7km — you finished Thursday exhausted and flew that evening, so this lands on legs that haven't fully cleared. Cool part of the day, water with you, eat ~2h before. Work intervals 6:30–7:15/km: if you see a 5 at the front, you're going too hard. Feeling strong at 5km? Take it to 7. Feeling flat? Stop at 5.5 — that's a win too."}]},
-  {w:11,phase:"Base build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"42 min",km:"~4.5km",n:"⚕️ LEFT FOOT CHECKPOINT before you run. Press firmly along each long bone on top of the foot. Diffuse soreness or nothing → run as planned. One coin-sized spot that makes you wince, OR swelling, OR pain walking barefoot indoors → do NOT run, book a physio. Loosen the top two lace eyelets either way. Same 45/90, conversational the whole way."},
-    {d:"Thu",i:"45s run / 90s walk", t:"47 min",km:"~5.0km",n:"Relaxed shoulders, calm breathing. The walk break does the recovery, so honor every one."},
-    {d:"Sat",i:"45s run / 90s walk", t:"75 min",km:"~8.0km",n:"If HR drifts toward the 150s you're pushing — walk sooner and let it settle. Finish with something left in the tank."}]},
-  {w:12,phase:"Base build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"60 min",km:"~6.0km",n:"Midweek bumped — you ran 5.66km on Thursday and called it nice, so there's clear headroom here. Same 45/90, conversational the whole way."},
-    {d:"Thu",i:"45s run / 90s walk", t:"65 min",km:"~6.5km",n:"Biggest midweek run yet. Quick light feet, boring effort. No HR monitor now, so use the talk test: if you can't speak a full sentence during a run block, slow it down."},
-    {d:"Sat",i:"60s run / 90s walk", t:"79 min",km:"~9.0km",n:"⚡ RATIO UPGRADE — run blocks to 60s, the first step of the 2:45 build. Trimmed 9.5→9.0 because you've already run 6.92 + 7.35km this week. Still +22% on your longest (7.38km), so respect it. BRISK WALKS at 10:00/km — that habit is worth ~15 min on race day. 🔄 FORM CHECKPOINT AT 5KM: that's where your posture starts to collapse and your shins pay for it. From 5km on, use every single walk break to stand tall and reset, then run the next block with quick light feet. Eat ~2h before, carry water, cool part of the day. Abort at 7km if you're struggling; that's still a good session."}]},
-  {w:13,phase:"Interrupted",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"Rest", t:"—",km:"—",n:"Missed — shin pain."},
-    {d:"Wed",i:"60s run / 90s walk", t:"72 min",km:"~7.6km",n:"✅ Ran 19 Aug. Avg HR 136 against a 135 target — the effort-control instruction worked. Shins sore to press afterwards and stayed sore."},
-    {d:"Sat",i:"Rest", t:"—",km:"—",n:"Missed — shins still tender."}]},
-  {w:14,phase:"Interrupted",shoe:"Duramo SL2",deload:true,runs:[
-    {d:"Tue",i:"Rest", t:"—",km:"—",n:"Missed — fever."},
-    {d:"Thu",i:"Rest", t:"—",km:"—",n:"Missed — fever, then orthopedist appointment Fri 28 Aug."},
-    {d:"Sat",i:"Rest", t:"—",km:"—",n:"Missed. Diagnosis 28.08.26: tibialis anterior + posterior tendinitis, both legs."}]},
-  {w:15,phase:"Interrupted",shoe:"Duramo SL2",deload:true,runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"56 min",km:"~4.2km",n:"✅ Ran 1 Sep — first run back after 12 days. Avg HR 122, pain 2/10, within limits. Second orthopedist confirmed the diagnosis the same day."},
-    {d:"Thu",i:"Rest", t:"—",km:"—",n:"Missed."},
-    {d:"Sat",i:"Rest", t:"—",km:"—",n:"Missed."}]},
-  {w:16,phase:"Final build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"60s run / 90s walk", t:"50 min",km:"~6.0km",n:"⏱ 18 REPS — warmup 300s, then 60s run / 90s walk ×18. Six days since the last run. Duramos, sleeves if you have them. Target 148m per run leg and 150m per walk leg — roughly equal distance in each. Your app shows per-leg distance; check a couple mid-run. Pain ≤3/10 or stop."},
-    {d:"Thu",i:"45s run / 90s walk", t:"34 min",km:"~4.0km",n:"✅ DEFAULT IS RUN — 4km, 13 reps of 45s/90s, Duramos, deliberately slow. Both orthopedists diagnosed TENDINOPATHY and neither ordered imaging, so a discrete tender point along the tendon is expected rather than alarming. Controlled load is the treatment. Shorter run legs than usual = less time loaded.\n\n⚕️ ONE THING OVERRIDES THIS: run a thumb along the inner edge of the shin BONE. A single coin-sized spot on the BONE that makes you flinch (not the soft tissue beside it) → swap to 45 min spinning and book the orthopedist before Wednesday. Bone and tendon respond to load in opposite directions; that is the only reason to check.\n\nNo balm before the run — it masks the signal. Rehab afterwards: isometric holds, banded inversion, clamshells. Skipping those after Tuesday is what preceded this."},
-    {d:"Sat",i:"60s/90s to 5km, then 45s/90s", t:"76 min",km:"~9.0km",n:"⚑ SPLIT THE RATIO AT YOUR FORM CEILING. 17 reps of 60s/90s for the first 5km, then switch to 45s/90s for the last 4km — 15 reps. Your form has now collapsed at 5km twice (15 Aug, 8 Sep), and the last 4km is exactly where a 9km run would otherwise be run on broken form. Shorter run legs = less time loaded in a bad position. Costs about 1 minute. Targets: run leg 148m then 111m; walk leg 150m throughout. ABORT AT 6KM if pain passes 3/10. Eat 2h before, carry water, cool part of the day."}]},
-  {w:17,phase:"Peak",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Mon",i:"60s run / 90s walk", t:"42 min",km:"~5.0km",n:"Tuesday moved to Monday, giving a clear day before the B2Run. 👟 THIS is the Boston 12 test run — short, two days before the race, with time to react if they do not suit. If the shins say anything at all, the B2Run is in the Duramos. Easy: 148m run legs, 150m walk legs."},
-    {d:"Wed",i:"B2RUN BERLIN — 5.7km", t:"~47 min",km:"5.7km",n:"🏁 Capgemini B2Run, 6km. RUN IT AS A TRAINING SESSION, NOT A RACE — 60s/90s from the first minute, in the DURAMOS. 👟 Shoe question settled by Monday's test: the Boston 12s gave left-ankle pain on the injured side, so they are out. Duramos, no further discussion. It falls three days before your 12km go/no-go, and a hard 6km with colleagues would wreck that. Everyone around you will sprint off; let them. If you race it instead, tell me and Saturday drops to 9km. 📋 COURSE IS 5.7km. ONE SETTING THE WHOLE WAY: 60s run / 90s walk, reps 999, auto-pause OFF. No mid-race reconfiguration — at 5.7km the 45/90 block would have been a single rep, not worth the fumble.\n\n⚡ 148m PER RUN LEG (6:45/km) · 150m PER WALK LEG (10:00/km, arms driving). Adrenaline will push you to 160m+ in the first three reps; that is the one thing that can spoil this. Glance at rep 2 and rep 3 and pull it back.\n\n🔢 SETS: 18, or 17 if you are running hot. ONE GLANCE AT THE 5km MARKER DECIDES IT — elapsed 41:00 or more, run 18; under 41:00, stop at 17. (On-target pace reaches 5km at 41:56, Monday's pace at 40:42, hammering at 39:03.) 18 is a hard ceiling: run hot and 18 sets covers 5760m, overshooting the course. 18 sets leaves a 336m push, 17 leaves 481m — both inside the 500m limit, both past 5km.\n\n💡 WHY DISCIPLINE IS FREE HERE: disciplined 148m legs finish in 47:07. Hammering 165m legs finish in 44:03. Running EVERY leg 11% harder for 45 minutes buys three minutes, because the walk breaks dominate the clock. Three minutes, three days before the go/no-go. Worst trade on offer today.\n\n🏁 THE FINISH: end the plan at your set count and RUN THE LAST 336-481m CONTINUOUSLY to the line — about 2:40, roughly 2.7x your 60s habit, and it begins AFTER the 5km zone where your form collapses rather than at it. Go faster with CADENCE, NOT STRIDE: short quick steps, more of them. Lengthening your stride is overstriding, and overstriding is exactly how the tibialis gets loaded. Do not sprint.\n\n⏱ Roughly 17 reps to the 5km marker, 18 total, finishing around 47 min.\n\n⚕️ IF THE ANKLE OR SHIN SAYS ANYTHING: skip the continuous finish and walk-break to the line. Saturday is the go/no-go for the whole race and you get one shot at it."},
-    {d:"Sat",i:"45s run / 90s walk", t:"86 min",km:"~10.0km",n:"🏅 IF GREEN THIS IS THE LONGEST RUN OF HIS LIFE — 10.0km against a 9.18km best. He asked for 12km today; the 12 lands on 26.09 instead, at 13km.\n\n⛔ WHY NOT 12 TODAY: the B2Run was three days ago, raced at 41% above 163 bpm, and it left a calf that hurt to a fingertip. Soft tissue at day three is in early repair and is WEAKER than normal, not yet stronger. 12km would also be +31% over his longest ever. Either alone is survivable; both on the same day is how you miss the start line. 10km is +9% and costs nothing.\n\n🚦 PRESS-TEST THE LEFT CALF FIRST THING, before anything touches it. 🟢 No pain to LIGHT touch, ankles quiet on stairs, 10 calf raises clean → 10km, 38 reps. 🟡 Sore to FIRM pressure only → 6km, 23 reps. 🔴 Light-touch pain still there → 4km, 18 reps of 30s/90s on flat ground. 🛑 Limping → 45-minute brisk walk, the only branch without running.\n\n⚡ 45s/90s THE WHOLE WAY, even at 10km — shorter run legs mean less continuous calf loading, which is the entire point three days after a strain. One config, no mid-run switching. 111m per run leg, 150m per walk leg, NON-NEGOTIABLE. Speed is what did this to the calves; if you look down and see 130m legs you are running the B2Run again.\n\n🧦 Compression socks on if they passed the gradient test. Sleeves AFTER, not during.\n\n🛑 Abort if the calf pain SHARPENS (dull and steady is expected and fine) or your gait changes. Walk home from wherever you are."}]},
-  {w:18,phase:"Final Build",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Tue",i:"45s run / 90s walk", t:"70 min",km:"~8.0km",n:"31 REPS. 🔄 FRONT-LOADED DELIBERATELY — today is four days out from the peak, so there is time to absorb 8km. Thursday is two days out and gets the LIGHTER run. The lighter session goes before the peak, not the heavier one. Volume week — he asked to raise this week to 30km, so the extra comes as EASY kilometres, not as a harder long run.\n\n⚡ 111m run legs, 150m walk legs. FLAT GROUND. 🎯 AVG HR UNDER 140 — this is the gate for the rest of the week: come in at 151 like 19 Sep and Thursday drops back to 6km. The volume is only safe because it is easy."},
-    {d:"Thu",i:"⛔ CANCELLED — left foot", t:"—",km:"—",n:"⛔ OFF. NOT GATED, OFF. 23 Sep: new pain on the DORSAL LEFT MIDFOOT — 'a lot of pressure' diffusely, with two exquisitely tender points found with a massage gun, over the NAVICULAR / talonavicular region and the MEDIAL CUNEIFORM / 1st metatarsal base.\n\n🦴 WHY THAT LOCATION MATTERS TWICE OVER. (1) It is exactly where POSTERIOR TIBIALIS INSERTS — navicular tuberosity, with slips to the cuneiforms — so the likeliest reading is his diagnosed injury complaining at its far end after the biggest week of his life. (2) The NAVICULAR IS THE HIGHEST-RISK STRESS FRACTURE SITE IN THE FOOT: vague 'pressure' symptoms, frequently missed, heals badly if run on. Risk factor is a sudden volume jump on tired legs, which describes the last ten days exactly — 19.6km week, +53%, longest run ever, then this.\n\n🛑 STOP THE MASSAGE GUN ON THAT SPOT. If it is tendon he is inflaming it; if it is bone he is making it worse. It is also a bad diagnostic tool here — the dorsum has almost no soft tissue over bone, so percussion hurts everyone there.\n\n⚖️ He has been given the run every time he asked, including twice when he was right. NOT THIS ONE. This is the single location in the leg where running through it costs six months rather than six days."},
-    {d:"Sat",i:"60s/90s to 5km, then 45s/90s", t:"119 min",km:"~14.0km",n:"⛔ ON HOLD — LEFT FOOT (23 Sep). THE BAR IS NOW COMPLETELY SYMPTOM-FREE BY FRIDAY: no tenderness, no pressure feeling, nothing on the dorsal midfoot. NOT ‘better’, not ‘manageable’. 🟢 IF IT CLEARS, run it as written below. 🔴 IF IT DOES NOT, HE RACES OFF 10.01km AND THAT IS GENUINELY ENOUGH — with 45s run legs and a walk break every 90 seconds he will finish 21.1km off a 10km longest run. It costs confidence, not capability. Weigh that against a navicular injury, which costs the race AND running until spring.\n\n⚑ GO / NO-GO — 14km, THE PEAK, AND THE LONGEST RUN OF HIS LIFE. ✈️ FALLS DURING THE 24–28 SEP VACATION, AND IT IS THE LAST LONG RUN — no second chance, because week 19 is race week and a long run inside five days of the race arrives as fatigue, not fitness. BRANCHES: 🟢 BEST — run it Saturday wherever he is; it needs ~2 hours and reasonably flat ground, and loops of a park count. 🟡 GOOD — 12–13km on Sun 27 or Mon 28, still 7–8 days out. 🔴 FALLBACK — no long run and he races off 10.01km: survivable with this much walking in the plan, but thin. ⛔ DO NOT push it to Tue 29 — five days out, he would still be paying for it on the start line. 🔝 IF YOU EVER HAVE TO CHOOSE, THIS RUN WINS OVER THE WEEKLY TOTAL — it is the one that matters; the rest of the week is padding around it. Moved here from 19 Sep after the B2Run left both calves tight and both ankles sore. 17 reps of 60s/90s to 5km, then 34 reps of 45s/90s for the last 9km — about 2 hours.\n\n📊 WHY 14 IS A SMALLER JUMP THAN IT LOOKS: run-walk hides the real number. ACTUAL RUNNING TIME is 28 min at 9.18km (12 Sep), 39 min at 13km, 42 min at 14km. The step from 13 to 14 is four extra reps — about three more minutes of running and six more of walking. Nearly all of the extra kilometre is WALKED. And 2 hours is ~60% of race duration, exactly where a final long run belongs.\n\n💧 Two hours means CARRY FLUID and drink every 3km. TAKE ELECTROLYTE 30–45 MIN BEFORE THE START, not only during — he felt pre-cramp twitchiness in the thighs at the end of 85 min on 22 Sep, and Saturday is 35 min longer.\n\n📉 THE FIRST 5KM MUST FEEL SLOWER THAN 22 SEP DID. Measured drift is 2.6 bpm per 10 min, so over ~120 min he gains +31 bpm from time on feet alone: START AT 125 AND FINISH AT 156; start at 135 and finish at 166. 111m run legs, not the 122m he ran on Tuesday — and faster legs recruit more fast-twitch fibre, which is the tissue that cramps. Eight days before the race, which is a normal slot for a final long run, and BIGGER than the 12km he wanted on 19 Sep. That is the trade: the peak moves LATER, not smaller.\n\n⚡ 148m PER RUN LEG for the first 5km, 111m after the switch. Aim DELIBERATELY LOW early. The B2Run is the proof of what happens when the legs decide: 166m per leg and 41% of the race above 163 bpm.\n\n🏔️ FLAT GROUND, NON-NEGOTIABLE. 19 Sep was 8.14km on hills and it cost avg HR 151 with 45% above 156 bpm and a training load of 177. Thirteen kilometres on that route would be a two-hour threshold effort, which is a race, not a long run. The Berlin Half is flat — rehearse the race, not the hills.\n\n⚙️ BUILD IT AS TWO PLANS, like 12 Sep: plan one 17×60/90, plan two 30×45/90. A single 47-rep block will not produce 13km, and on 19 Sep a plan named '12.0km' was really 30 reps = 7.8km.\n\n👟 Full dress rehearsal — THE CURRENT DURAMOS (no new shoes before 4 Oct, see rule), race breakfast, sleeves, fluid every 3km. Loosen the forefoot laces.\n\n🚦 14km at ≤3/10 with no calf or ankle complaint and you start on 4 Oct. Short of it and we decide honestly. Even then a finish is available off a 10km longest run with this much walking in the plan — the walk breaks are what carry the unknown distance."}]},
-  {w:19,phase:"Race Week",shoe:"Duramo SL2",deload:false,runs:[
-    {d:"Mon",i:"Rest",            t:"—",      km:"—",     n:"Full rest. Sleep 8h. Hydrate."},
-    {d:"Tue",i:"60s run / 90s walk", t:"35 min", km:"~4.0km",n:"Easy shakeout — 15 reps, 148m legs. 🚦 CONDITIONAL: the 26 Sep peak carried a TRAINING LOAD OF 280 against a previous high of 177, and the left ankle hurt from rep one of it. If the ankle is complaining on Monday, SKIP THIS ENTIRELY — nothing in race week makes him fitter, and 58% more stress than he has ever absorbed needs shedding, not topping up. Walk 30 minutes instead."},
-    {d:"Wed",i:"Rest",            t:"—",      km:"—",     n:"Walk only. Hydrate. Keep doing the isometric holds."},
-    {d:"Thu",i:"60s run / 90s walk", t:"25 min", km:"~3.0km",n:"Final shakeout. Loose legs, then done."},
-    {d:"Fri",i:"Rest",            t:"—",      km:"—",     n:"Rest. Carb-load lunch & dinner."},
-    {d:"Sat",i:"Rest",            t:"—",      km:"—",     n:"Rest. Lay out gear: bib, Duramos, sleeves, phone charged, interval timer set to 60s/90s. Early to bed."},
-    {d:"Sun",i:"RACE DAY — MAGDEBURG 09:50", t:"~3:20", km:"21.1km",n:"🏁 MAGDEBURG, SUN 4 OCT, START 09:50. Travel Sat 3 Oct, arrive 17:00, bib + check-in. DURAMO SL2 (the current pair, not new), compression socks, Bauerfeind sleeves.\n\n⚠️ BACK SPRAIN, methocarbamol 1500mg to Sat. SUNDAY MORNING GATE: can he bend forward and stand up smoothly, and walk 20 min with the back NO WORSE at the end? STOP MID-RACE WITHOUT HESITATION IF: back pain climbs, gait changes, or ANY numbness, tingling or weakness down a leg.\n\n⏰ THE CLOCK. 06:30 wake · 06:50 BREAKFAST 3h BEFORE (white toast with honey, banana, coffee, 500ml with an electrolyte tab) · 08:15 leave · 08:45 arrive, bag drop, toilets · 09:15 WARM-UP · 09:40 into the pen, keep moving · 09:50 START. Stop drinking volume at 09:00, sips only after.\n\n🔥 THE WARM-UP IS THE BIGGEST CHANGE — 25 MIN, 09:15–09:40. On 26 Sep the warm-up was SEVEN MINUTES AT 23:52/km (barely moving) at 07:26 in the cold straight out of bed, and he suffered for 4km then felt fine. That is the body doing its warm-up DURING the run instead of before it. His own diagnosis, and it is correct. SO: 09:15–09:25 brisk walk, arms swinging, not a stroll · 09:25–09:32 mobility — ankle circles, leg swings, gentle calf raises, pelvic tilts, NO twisting or deep lunges with the back · 09:32–09:40 FOUR SHORT JOGS, 30s easy jog / 60s walk ×4. The HR must rise and the ankle and calf must go through running cycles BEFORE the gun. · 09:40–09:50 keep walking, do not stand still.\n\n⚡ THREE BLOCKS, SWITCHING ON THE COURSE KM MARKERS, NOT BY REP COUNT. BLOCK 1 km 0–5: 60s run / 90s walk, 148m legs, build 18 reps. BLOCK 2 km 5–15: 45s run / 90s walk, 111m legs, build 45 reps. BLOCK 3 km 15–finish: 30s run / 90s walk, 67m legs, build 32 reps. Projected ~3:20–3:25.\n\n🛡️ BLOCK 3 IS PLANNED, NOT A FAILURE — it is the insurance that carries him from 15km, which is further than he has ever been, to the line. He MAY hold 45/90 past 15km if he genuinely feels strong, but steps down the moment form goes, the back tightens, or the gait changes.\n\n📉 THE FIRST 5KM DECIDE IT. 148m per leg, no more. Measured drift is 2.6 bpm per 10 min, so over 3.5 hours he climbs a long way on time alone. Out too hot and he walks from km 14.\n\n🍯 FUEL — REDUCED 02.10: CARRY 4 GELS, PLAN TO TAKE 3, roughly km 7, 12, 17. He has used gels once (26 Sep) and felt toilet urgency — but he had NOT been that morning and started at 07:26, and running strongly stimulates bowel motility, so the confound is probably the real cause. We are not testing that theory at km 15 on a sprained back.\n\n30g CARBS/HOUR IS ENOUGH FOR HIM, not 60: at avg HR 144 with two-thirds of the time walking, fat contributes far more of his fuel than it would for someone racing continuously. 3.5h × 30g = ~105g. FIRST GEL AT ~60 MIN, NOT 45 — breakfast glycogen covers the first hour.\n\n💧 THE WATER RULE IS THE MECHANISM. A gel is 30g of syrup in 40ml — wildly hypertonic — so the gut pulls water IN from the bloodstream, and that is the cramping and the urgency. TAKE EACH GEL WITH A FULL CUP OF WATER MINIMUM, two if available. Drink it, do not sip. IF THE RACE HAS SPORTS DRINK, take that instead at one or two stations: 6–8% carbs against a gels 70%, far gentler, and 200ml gives ~15g — two cups can replace a gel entirely.\n\n🚽 PROTECT A TOILET WINDOW: Saturday low fibre (less residue) · coffee at 06:50 is a genuine colonic stimulant · 07:30–08:00 window at the accommodation, do not rush out · 08:45 arrival gives a second chance at the race toilets. Three hours between waking and starting is far more room than the 26 Sep run had.\n\n⚠️ IF THE GUT COMPLAINS MID-RACE: STOP THE GELS AND JUST DRINK. He will not catastrophically bonk at this intensity with this much walking — he would slow, not fall apart. A slower finish beats a toilet emergency at km 16.\n\nNo bottle needed either way — a handheld would load one side of a sprained back asymmetrically. WALK EVERY STATION AND DRINK AT EVERY ONE. One electrolyte tab in the pocket as backup. Only carry a flask if bib collection reveals stations more than 5km apart.\n\n📋 CHECK AT BIB COLLECTION: (1) THE CUTOFF TIME (2) aid station kilometres (3) water only or sports drink too (4) bag drop and pen layout (5) walk five minutes of the start area.\n\n👥 RUNNING ALONE — his friends are running continuously. LET THEM GO AT THE GUN, immediately; running the first km together is how a 148m leg becomes 200m and the race unravels at km 14. Almost everyone passes him in the first 5km: that is the plan working, and many come back to him after 15km. He has already run 2h15 alone.\n\n🏅 AND IF HE STOPS AT 10KM, HE STOPS AT 10KM — ten kilometres run on a sprained back, five months after starting to run at all."}]},
+  {w:1,phase:"Restart",shoe:"Buy new shoes",deload:false,tuneup:"RESTART",runs:[
+    {d:"Tue",i:"Strength + calf test · walk",t:"60 min",km:"—",n:"✅ START TODAY — no running yet. (1) STRENGTH A from the Prehab tab, light. (2) BASELINE: single-leg calf raises to fatigue, each leg, slow — write both numbers down; a gap of more than ~20% between legs matters. (3) 30-min BRISK walk. 👟 THIS WEEK'S JOB: BUY RUNNING SHOES. Not the Boston 12s: on 14 Sep they hurt the LEFT ANKLE, your injured side, inside 5 km. Cheapest safe option: another Duramo SL2, same size (€50–60, known fit). Better for 60 km weeks: a cushioned daily trainer fitted at a running shop — tell them about the posterior tibialis tendinopathy."},
+    {d:"Thu",i:"60s run / 90s walk",t:"30 min",km:"~2.5km",n:"👟 FIRST RUN — ONLY IN THE NEW SHOES. No shoes yet? Move it to Sat/Sun rather than run in the Boston 12s or the dead Duramos. 60s/90s, the ratio your legs know. Nine weeks off: aim to finish feeling you could do it again."},
+    {d:"Sun",i:"60s run / 90s walk",t:"35 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. 24-HOUR RULE: if a tendon is louder tomorrow morning than today, Tuesday stays a walk."}
+  ]},
+  {w:2,phase:"Restart",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"60s run / 90s walk",t:"35 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"60s run / 90s walk",t:"35 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"60s run / 90s walk",t:"50 min",km:"~4.5km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:3,phase:"Restart",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"1 min run / 1 min walk",t:"40 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"1 min run / 1 min walk",t:"40 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"1 min run / 1 min walk",t:"55 min",km:"~5.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:4,phase:"Restart",shoe:"New daily trainer",deload:true,runs:[
+    {d:"Tue",i:"1 min run / 1 min walk",t:"30 min",km:"~2.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"1 min run / 1 min walk",t:"35 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈145 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"1 min run / 1 min walk",t:"45 min",km:"~4.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:5,phase:"Base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"2 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"2 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"2 min run / 1 min walk",t:"60 min",km:"~6.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:6,phase:"Base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"2 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"2 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"2 min run / 1 min walk",t:"70 min",km:"~7.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:7,phase:"Base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"2 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"2 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"2 min run / 1 min walk",t:"80 min",km:"~8.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:8,phase:"Base",shoe:"New daily trainer",deload:true,tuneup:"5K TEST",runs:[
+    {d:"Tue",i:"2 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"2 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈290 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"5K test · 2 min run / 1 min walk",t:"60 min",km:"~6.0km",n:"⏱ 5K TEST — end of a lighter week, so the legs are fresh and the number means something. 10-min brisk walk + 1 km easy jog, then 5 km HARD BUT EVEN at 2 min run / 1 min walk, then walk home. It measures fitness, not courage: even splits, no sprint start. Log the time and send Claude the export — it is your first 2027 benchmark."}
+  ]},
+  {w:9,phase:"Base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"3 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"4 × 4 min steady / 2 min walk",t:"45 min",km:"~4.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sun",i:"3 min run / 1 min walk",t:"85 min",km:"~9.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:10,phase:"Base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"3 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"4 × 6 min steady / 2 min walk",t:"50 min",km:"~5.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sun",i:"3 min run / 1 min walk",t:"95 min",km:"~10.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:11,phase:"Base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"3 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"3 × 8 min steady / 2 min walk",t:"40 min",km:"~4.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"3 min run / 1 min walk",t:"25 min",km:"~2.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"3 min run / 1 min walk",t:"105 min",km:"~11.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:12,phase:"Base",shoe:"New daily trainer",deload:true,runs:[
+    {d:"Tue",i:"3 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"3 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"3 min run / 1 min walk",t:"80 min",km:"~8.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:13,phase:"Half build",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"4 × 8 min steady / 2 min walk",t:"40 min",km:"~4.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"110 min",km:"~12.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 Over 75 min: carry your flask and take one gel at ~45 min, with water — gut practice starts now."}
+  ]},
+  {w:14,phase:"Half build",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"3 × 10 min steady / 2 min walk",t:"40 min",km:"~4.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"125 min",km:"~13.5km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 Over 75 min: carry your flask and take one gel at ~45 min, with water — gut practice starts now."}
+  ]},
+  {w:15,phase:"Half build",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"3 × 12 min steady / 2 min walk",t:"40 min",km:"~4.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"135 min",km:"~15.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 Over 75 min: carry your flask and take one gel at ~45 min, with water — gut practice starts now."}
+  ]},
+  {w:16,phase:"Half build",shoe:"New daily trainer",deload:true,tuneup:"10K TEST",runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"4 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"10K test · 4 min run / 1 min walk",t:"95 min",km:"~11.0km",n:"⏱ 10K TEST — SETS THE SPRING-HALF TARGET. End of a lighter week, fresh legs. Full 25-min warm-up (brisk walk, mobility, four 30s jogs), then 10 km HARD BUT EVEN at 4 min / 1 min. Roughly: ~62 min → aim 2:15–2:20 · ~67 min → 2:25 · ~72 min → 2:30–2:35. Send Claude the export."}
+  ]},
+  {w:17,phase:"Half build",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"2 × 15 min half effort / 3 min walk",t:"40 min",km:"~4.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"155 min",km:"~17.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 Over 75 min: carry your flask and take one gel at ~45 min, with water — gut practice starts now."}
+  ]},
+  {w:18,phase:"Half build",shoe:"New daily trainer",deload:true,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"3 × 6 min half effort / 2 min walk",t:"40 min",km:"~4.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. STEADY = comfortably hard: you could say 3–4 words, not a sentence. Even effort across every rep. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"25 min",km:"~2.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"110 min",km:"~12.0km",n:"Last longer run before the half — easy, then the legs freshen up for race week. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 Over 75 min: carry your flask and take one gel at ~45 min, with water — gut practice starts now."}
+  ]},
+  {w:19,phase:"Spring half",shoe:"New daily trainer",deload:false,tuneup:"SPRING HALF",runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"50 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Add 4 relaxed strides at the end."},
+    {d:"Thu",i:"4 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"Short and easy. Lay out kit, check the course map and the water stations tonight."},
+    {d:"Sun",i:"RACE — SPRING HALF",t:"~2:35",km:"21.1km",n:"🏁 SPRING HALF — PLACEHOLDER DATE. Tell Claude your actual race and date (late March to early May all work) and this week moves. No race? Run 21.1 km solo as a time trial on flat ground.\n\n🎯 TARGET COMES FROM THE 10K TEST (week 15). Realistic 2:30–2:40; 2:15 is a long shot after the December restart.\n\n⚡ 4 min run / 1 min walk unless the 10K test says otherwise. Proper 25-min warm-up (the Magdeburg lesson). First 5 km DELIBERATELY easy. Gel every 40 min from your own flask, with water. Walk every station.\n\nThis is a CHECKPOINT for Berlin, not the goal of the year. If something hurts, finish easy or stop — September matters more."}
+  ]},
+  {w:20,phase:"Recover",shoe:"New daily trainer",deload:true,runs:[
+    {d:"Thu",i:"3 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"3 min run / 1 min walk",t:"60 min",km:"~6.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:21,phase:"Recover",shoe:"New daily trainer",deload:true,runs:[
+    {d:"Tue",i:"3 min run / 1 min walk",t:"50 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"3 min run / 1 min walk",t:"50 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈440 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"3 min run / 1 min walk",t:"75 min",km:"~8.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace."}
+  ]},
+  {w:22,phase:"Marathon base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"4 min run / 1 min walk",t:"45 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"110 min",km:"~12.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: a gel or ~25–30 g carbs every 45 min from your own flask (~40 g/hour). Practice, not optional."}
+  ]},
+  {w:23,phase:"Marathon base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"50 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"3 × 10 min MP / 1 min walk",t:"45 min",km:"~5.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"130 min",km:"~14.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: a gel or ~25–30 g carbs every 45 min from your own flask (~40 g/hour). Practice, not optional."}
+  ]},
+  {w:24,phase:"Marathon base",shoe:"New daily trainer",deload:false,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"4 × 10 min MP / 1 min walk",t:"45 min",km:"~5.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"145 min",km:"~16.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: a gel or ~25–30 g carbs every 45 min from your own flask (~40 g/hour). Practice, not optional."}
+  ]},
+  {w:25,phase:"Marathon base",shoe:"New daily trainer",deload:true,runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"4 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"4 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈585 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"4 min run / 1 min walk",t:"110 min",km:"~12.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: a gel or ~25–30 g carbs every 45 min from your own flask (~40 g/hour). Practice, not optional."}
+  ]},
+  {w:26,phase:"Marathon base",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"3 × 15 min MP / 2 min walk",t:"50 min",km:"~5.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"155 min",km:"~18.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: a gel or ~25–30 g carbs every 45 min from your own flask (~40 g/hour). Practice, not optional."}
+  ]},
+  {w:27,phase:"Marathon base",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"55 min",km:"~6.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"20 min easy, 20 min MP, 10 min easy",t:"50 min",km:"~6.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"175 min",km:"~20.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: a gel or ~25–30 g carbs every 45 min from your own flask (~40 g/hour). Practice, not optional."}
+  ]},
+  {w:28,phase:"Marathon build",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"60 min",km:"~6.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"5 × 10 min MP / 1 min walk",t:"55 min",km:"~6.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"190 min",km:"~22.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: every 40 min, building to ~50 g carbs/hour. Note what your stomach says."}
+  ]},
+  {w:29,phase:"Marathon build",shoe:"Rotate two pairs",deload:true,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"45 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"140 min",km:"~16.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: every 40 min, building to ~50 g carbs/hour. Note what your stomach says."}
+  ]},
+  {w:30,phase:"Marathon build",shoe:"Rotate two pairs",deload:false,tuneup:"CHECKPOINT",runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"60 min",km:"~7.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"2 × 20 min MP / 2 min walk",t:"60 min",km:"~7.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"45 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"210 min",km:"~24.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🚦 END-OF-JUNE CHECKPOINT after this run: if tendons, forefoot and calves have been quiet (no next-morning pain) through June, you go to 5 runs a week and the 60–65 km peak. If not, HOLD at 50–55 km — tell Claude and the remaining weeks get rescaled. Same finish line, different route. 🍯 FUEL ON A CLOCK: every 40 min, building to ~50 g carbs/hour. Note what your stomach says."}
+  ]},
+  {w:31,phase:"Marathon build",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"55 min",km:"~6.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"3 × 15 min MP / 2 min walk",t:"65 min",km:"~7.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"45 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"215 min",km:"~25.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: every 40 min, building to ~50 g carbs/hour. Note what your stomach says."}
+  ]},
+  {w:32,phase:"Marathon build",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"65 min",km:"~7.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"4 × 15 min MP / 2 min walk",t:"70 min",km:"~8.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"225 min",km:"~26.0km",n:"LONG RUN — CAP: 4 HOURS OR THE DISTANCE, WHICHEVER COMES FIRST. Beyond ~4 hours the injury risk rises faster than the fitness. Flat route, easy effort. Run the LAST 5 km at marathon effort if everything feels fine. 🍯 FUEL ON A CLOCK: every 40 min, building to ~50 g carbs/hour. Note what your stomach says."}
+  ]},
+  {w:33,phase:"Marathon build",shoe:"Rotate two pairs",deload:true,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Wed",i:"5 min run / 1 min walk",t:"60 min",km:"~6.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"40 min",km:"~4.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"30 min",km:"~3.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"175 min",km:"~20.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 FUEL ON A CLOCK: every 40 min, building to ~50 g carbs/hour. Note what your stomach says."}
+  ]},
+  {w:34,phase:"Marathon build",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"70 min",km:"~8.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"2 × 25 min MP / 3 min walk",t:"75 min",km:"~9.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"55 min",km:"~6.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"45 min",km:"~5.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"230 min",km:"~27.0km",n:"LONG RUN — CAP: 4 HOURS OR THE DISTANCE, WHICHEVER COMES FIRST. Beyond ~4 hours the injury risk rises faster than the fitness. Flat route, easy effort. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule."}
+  ]},
+  {w:35,phase:"Marathon build",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"75 min",km:"~8.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"3 × 20 min MP / 2 min walk",t:"80 min",km:"~10.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"60 min",km:"~7.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"235 min",km:"~28.0km",n:"LONG RUN — CAP: 4 HOURS OR THE DISTANCE, WHICHEVER COMES FIRST. Beyond ~4 hours the injury risk rises faster than the fitness. Flat route, easy effort. Run the LAST 6 km at marathon effort if everything feels fine. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule."}
+  ]},
+  {w:36,phase:"Peak",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"75 min",km:"~9.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"3 × 20 min MP / 2 min walk",t:"90 min",km:"~11.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"65 min",km:"~7.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"240 min",km:"~30.0km",n:"LONG RUN — CAP: 4 HOURS OR THE DISTANCE, WHICHEVER COMES FIRST. Beyond ~4 hours the injury risk rises faster than the fitness. Flat route, easy effort. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule. ⏱ At your current pace the 4-hour cap may arrive before the distance — stop at 4:00 wherever you are. The cap wins."}
+  ]},
+  {w:37,phase:"Peak",shoe:"Rotate two pairs",deload:true,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"65 min",km:"~7.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Wed",i:"5 min run / 1 min walk",t:"75 min",km:"~8.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"50 min",km:"~5.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"40 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"185 min",km:"~22.0km",n:"CUTBACK WEEK — lighter on purpose. This is when the last three weeks of training turn into fitness. Do not add kilometres back. LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule."}
+  ]},
+  {w:38,phase:"Peak",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"85 min",km:"~10.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"2 × 30 min MP / 3 min walk",t:"95 min",km:"~11.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"65 min",km:"~7.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"55 min",km:"~6.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"240 min",km:"~29.0km",n:"LONG RUN — CAP: 4 HOURS OR THE DISTANCE, WHICHEVER COMES FIRST. Beyond ~4 hours the injury risk rises faster than the fitness. Flat route, easy effort. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule. ⏱ At your current pace the 4-hour cap may arrive before the distance — stop at 4:00 wherever you are. The cap wins."}
+  ]},
+  {w:39,phase:"Peak",shoe:"Rotate two pairs",deload:false,tuneup:"32 KM",runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"100 min",km:"~12.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Wed",i:"3 × 15 min MP / 2 min walk",t:"85 min",km:"~10.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Thu",i:"5 min run / 1 min walk",t:"65 min",km:"~7.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"240 min",km:"~32.0km",n:"🏁 LONGEST RUN — 32 km OR 4 HOURS, WHICHEVER COMES FIRST. FULL DRESS REHEARSAL: race kit and shoes, race breakfast 3h before, start at your Berlin wave time, race ratio, race fuelling (~60 g/hour). Three weeks out — the classic slot. Whatever happens here, the taper starts Monday. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule. ⏱ At your current pace the 4-hour cap may arrive before the distance — stop at 4:00 wherever you are. The cap wins."}
+  ]},
+  {w:40,phase:"Taper",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"75 min",km:"~8.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"2 × 15 min MP / 2 min walk",t:"70 min",km:"~8.5km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"55 min",km:"~6.0km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"185 min",km:"~22.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule."}
+  ]},
+  {w:41,phase:"Taper",shoe:"Rotate two pairs",deload:false,runs:[
+    {d:"Tue",i:"5 min run / 1 min walk",t:"55 min",km:"~6.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Finish with 4–6 relaxed 20s strides on flat ground (quick light feet, NOT sprints) — skip if calves or tendons talk."},
+    {d:"Thu",i:"2 × 10 min MP / 2 min walk",t:"60 min",km:"~7.0km",n:"⚡ QUALITY — the one harder session of the week, inside an easy run: 10-min warm-up at your easy ratio, the reps, easy to finish. MP = goal-marathon effort: steady, controlled, you could say a short sentence. Until the spring half sets your goal, run it as 'purposeful but relaxed'. Skip or swap it for an easy run if a tendon is louder than usual — never stack it onto soreness."},
+    {d:"Sat",i:"5 min run / 1 min walk",t:"40 min",km:"~4.5km",n:"EASY: you can talk in full sentences. Heart rate inside 115–140 — if it climbs past 140, slow the run legs or walk longer. Run legs ≈730 m at easy effort; walk legs BRISK, 100 m per minute (10:00/km). 5-min walk warm-up first. Short and easy, the day before the long run — legs should feel looser afterwards, not tired."},
+    {d:"Sun",i:"5 min run / 1 min walk",t:"120 min",km:"~14.0km",n:"LONG RUN, flat route, at your easy ratio. Same easy-effort rules — the long run is about time on feet, never pace. 🍯 RACE FUELLING: every 40 min, ~60 g carbs/hour, from your own flask. This is the Magdeburg lesson — never let water stations set the schedule."}
+  ]},
+  {w:42,phase:"Race Week",shoe:"Race pair (80–150 km in)",deload:false,tuneup:"BERLIN",runs:[
+    {d:"Tue",i:"4 min run / 1 min walk",t:"55 min",km:"~6.0km",n:"Easy, with 3 × 3 min at marathon effort in the middle. Legs should feel springy, not tested."},
+    {d:"Thu",i:"4 min run / 1 min walk",t:"35 min",km:"~4.0km",n:"Short and easy. Collect your bib at the expo (Thu–Sat) — go early, do not spend hours on your feet there."},
+    {d:"Sat",i:"Shakeout · optional",t:"15 min",km:"~2.0km",n:"15 min very easy + a few relaxed strides, or skip it. Lay out kit, pin the bib, charge watch + H10. Carb-heavy, low-fibre food all day. Bed early — a bad night before a race costs almost nothing."},
+    {d:"Sun",i:"RACE DAY — BERLIN MARATHON",t:"5:15–5:45",km:"42.2km",n:"🏁 GENERALI BERLIN-MARATHON · SUN 26 SEP 2027. Official limit 6:15, plus an earlier cutoff at km 33 — check your wave start time on your start documents.\n\n⏰ Breakfast 3h before your wave start (white bread, honey, banana, coffee). 25-min warm-up: brisk walk, mobility, four 30s jogs. Into the pen moving.\n\n⚡ Race ratio as set in August (default 4 min run / 1 min walk). The first 10 km should feel too easy — drift is ~2.6 bpm per 10 min, and over 5+ hours that adds up.\n\n🍯 Your flask, your clock: ~60 g carbs/hour, every 40 min, from the start. Stations are top-ups.\n\n🛑 Stop for: chest pain, dizziness that does not clear with sugar and a walk, a limp, or numbness/tingling down a leg. Everything else: walk, fuel, keep moving."}
+  ]}
 ];
 
 /* SVG icons for cross-training — line icons, no emoji */
@@ -451,59 +649,57 @@ const Ico = {
 };
 
 const CROSS_LIST = [
-  {venue:"Beat81 · Spinning",  ico:Ico.spin, accent:"#4DB8F5",when:"Fri · Weeks 1–9",
-   why:"Zero shin load. Builds aerobic base fast. Directly fixes the gasping issue.",
-   what:"45–50 min endurance ride. Keep HR 115–135 bpm (Zone 2).",
-   tip:"Tell instructor you're half-marathon training and want to hold Zone 2."},
-  {venue:"Beat81 · HIIT",      ico:Ico.hiit, accent:"#F5A028",when:"Fri · Weeks 10–15",
-   why:"By Week 10 cardio is stronger. HIIT adds intensity Zone 2 running can't provide.",
-   what:"Choose lower-impact options. Avoid box jumps and running drills. Modify freely.",
-   tip:"If legs feel heavy — go spinning instead. Long run Saturday always wins."},
-  {venue:"Kickboxing",         ico:Ico.glove,accent:"#FF5A35",when:"Tue/Thu after run · From Week 5",
-   why:"Core and hip stability improve running form. Excellent cardio and upper body.",
-   what:"Technique focus. Stop sparring from Week 14 — injury risk too high near race.",
-   tip:"Weeks 1–4: skip kickboxing entirely. Shins need recovery from just the running."},
-  {venue:"Bollywood Dancing",  ico:Ico.dance,accent:"#D96AC0",when:"Tue after run OR Sun · All phases",
-   why:"Hip mobility, rhythm, and cardio. Directly reduces shin splint risk.",
-   what:"Any day it's available. Sunday is perfect as active recovery.",
-   tip:"One of the best things you can do for hip mobility."},
-  {venue:"Hyrox",              ico:Ico.hyrox,accent:"#4DB8F5",when:"Sun · Weeks 5–13",
-   why:"Full-body functional strength with cardio. Zero shin stress.",
-   what:"45 min max. Upper body and rowing priority. Skip if legs still tired from Sat.",
-   tip:"Never heavy leg volume on Sunday. Save legs for Tuesday."},
-  {venue:"Upper Body Gym",     ico:Ico.bicep,accent:"#C4A050",when:"Mon · All phases",
-   why:"Running doesn't build upper body. Raises testosterone naturally.",
-   what:"Chest, back, shoulders, arms. Add hip thrusts 3×12 and TKE bands 3×15.",
-   tip:"Keep legs out of Monday gym entirely. Save them for Tuesday's run."},
-  {venue:"Yoga",               ico:Ico.yoga, accent:"#5EC95A",when:"Sun · All phases (primary from Wk 14)",
-   why:"Targets calf tightness, hip flexors, ankle mobility — all shin splint risk factors.",
-   what:"Yin or Restorative classes. 45–60 min. YouTube 'yoga for runners' works at home.",
-   tip:"From Week 14 yoga beats Hyrox for recovery value."},
-  {venue:"Cycling",            ico:Ico.bike, accent:"#5EC95A",when:"Mon/Wed · Anytime",
-   why:"Zero shin impact. Speeds up recovery. Builds quad strength that protects knees.",
-   what:"Easy 20–30 min after German class. Keep it casual.",
-   tip:"Great for active recovery. Don't suddenly increase to long rides."},
+  {venue:"Dance class",        ico:Ico.dance,accent:"#D96AC0",when:"1–2× a week · all year · light from August",
+   why:"Rhythm, hip mobility, coordination — and you enjoy it, which is what keeps a 42-week plan alive.",
+   what:"Count it as leg load: jumps and fast footwork hit the same calves and tendons as running.",
+   tip:"Never the day before a long run or a quality session."},
+  {venue:"Boxing",             ico:Ico.glove,accent:"#FF5A35",when:"1–2× a week · Dec–Jul · once and light from August",
+   why:"Big aerobic engine, rotational core and upper body — all of which help running posture late in a race.",
+   what:"Technique and bag work. Keep skipping-rope warm-ups short: they are calf work.",
+   tip:"Footwork on your toes loads the calves. If a tendon is talking, box flat-footed or skip the session."},
+  {venue:"Bouldering",         ico:Ico.bicep,accent:"#C4A050",when:"Optional · Dec–Jul · stop from August",
+   why:"Grip, back, shoulders and core — strength running never builds.",
+   what:"Climb low and down-climb instead of jumping off: most bouldering injuries are landings.",
+   tip:"Not the day before a long run. One turned ankle in August ends the year."},
+  {venue:"Ice skating",        ico:Ico.hyrox,accent:"#4DB8F5",when:"Occasional · Dec–Jul · none from August",
+   why:"Balance and hip stabilisers — the muscles that hold your form after 5 km.",
+   what:"Fun, not training. Short sessions, rental skates that fit properly.",
+   tip:"A fall is the risk, not the skating. Stop by August."},
+  {venue:"Strength",           ico:Ico.hiit, accent:"#F5A028",when:"Twice a week · all year",
+   why:"Hips and calves are what give way late in a run. This is the work that fixes your 5 km form collapse.",
+   what:"Strength A and B in the Prehab tab. Builds through spring, holds through the peak.",
+   tip:"Never heavy legs the day before the long run."},
+  {venue:"Cycling · spinning", ico:Ico.spin, accent:"#5EC95A",when:"Whenever a run can't happen",
+   why:"Swap, don't skip: nearly the same aerobic stimulus with zero load on the tendon.",
+   what:"45–60 min easy, HR 115–135.",
+   tip:"A replacement for a missed run — never an extra on top."},
+  {venue:"Yoga · mobility",    ico:Ico.yoga, accent:"#5EC95A",when:"Rest days",
+   why:"Calves, hip flexors and ankles — the tight spots behind most of 2026's niggles.",
+   what:"20–30 min, gentle. 'Yoga for runners' at home works.",
+   tip:"Mobility, not deep stretching on a sore tendon."},
 ];
 
 const PREHAB_LIST = [
   {name:"Isometric Inversion Hold", sets:"5 × 30–45s", when:"DAILY — do these first", note:"⚕️ TIB. POSTERIOR REHAB, prescribed by BOTH orthopedists. Sit, loop a band round the inside of your forefoot, anchor it to the outside. Turn the sole inward against the band at ~70% effort and HOLD — don't move. Isometric holds genuinely reduce tendon pain, so do these on sore days too. The single most important thing on this list.", anchor:true},
   {name:"Banded Inversion (slow)",  sets:"3×15",   when:"Every other day", note:"⚕️ TIB. POSTERIOR REHAB. Same setup, now moving: 3 seconds turning in, 3 seconds back out. Slow and heavy remodels a tendon; fast reps do nothing. Build resistance over weeks, never in one jump. Pain along the INNER ANKLE is this same tendon — it runs behind the ankle bone into the arch, so soreness anywhere on that line is one structure, not a second injury.", anchor:true},
   {name:"Tibialis Raises",        sets:"3×20",   when:"Every run day", note:"⚕️ TIB. ANTERIOR REHAB. Back to wall, heels planted, lift toes toward your shins. Add a band round the forefoot once bodyweight feels easy, and slow it to 3s up / 3s down.", anchor:true},
-  {name:"Eccentric Calf Raises", sets:"PAUSED", when:"⛔ SUSPENDED — RESTART SUN 27 SEP, after the peak", note:"⛔ STILL SUSPENDED as of 22 Sep, but for a NEW reason. The left calf is now painless to light touch, so the original criterion is met — however adding a fresh calf-loading stimulus four days before the longest run of his life is a new variable inside the taper, which is the rule that binned the Boston 12s. RESTART SUNDAY 27 SEP, at 2\u00d710 DOUBLE-LEG on flat ground. ⚠️ The RIGHT lower calf is now the sore one (compensation from protecting the left through the hilly 8km), so judge the restart on the right leg, not the left. Original suspension note follows.\n\nDO NOT DO THESE (17 Sep). Loading a calf that is tender to LIGHT TOUCH is how a grade-1 strain becomes a grade-2 one. Resume only when light touch is painless, and restart at 2×10 DOUBLE-LEG on flat ground before going back to the step edge. Until then: walk 20-30 min daily, gentle ankle circles and pumps, warmth not ice, and NO deep massage or aggressive foam rolling on the sore spot. Normal instructions, for when it is safe again: step edge, lower 3 slow seconds. Turn the foot slightly INWARD as you lower — that biases load onto tibialis posterior, the tendon that needs it. Returning from a layoff? Start 2×10 flat-footed, no slow tempo, build over ~3 weeks.", anchor:true},
+  {name:"Eccentric Calf Raises", sets:"2×10 → 3×15", when:"Strength A + B · RESTARTED 08.12.26", note:"✅ BACK IN, after the September suspension. Weeks 1–2: 2×10 DOUBLE-LEG on flat ground, slow 3-second lowering. Weeks 3–4: 3×12 double-leg on a step edge. From week 5: SINGLE-LEG on the step edge, 3×12–15, turning the foot slightly INWARD as you lower — that biases the load onto tibialis posterior, the tendon that needs it. Add a backpack with weight once 3×15 feels easy. The 24-hour rule applies: tendon louder the next morning = drop back one stage for a week."},
   {name:"Compression Sleeves",    sets:"2 pairs", when:"Every run + after", note:"⚕️ Prescribed 28.08.26 but NOT covered by GKV — sports sleeves aren't in the Hilfsmittelverzeichnis, so the Sanitätshaus was right and this is self-pay. BUY THEM ANYWAY (€30–60/pair). 📏 SIZE BY CALF CIRCUMFERENCE AT THE WIDEST POINT, measured with a tape — not by shoe size, not by height. A loose sleeve does nothing and this is the single most common buying mistake. Want 20–30 mmHg graduated (the sports range); 15–20 is recovery-weight and too light for running. Bauerfeind Sports is German, medical-grade and easy to find here; CEP and Compressport are the other solid picks. GET TWO PAIRS so one is always clean, and consider ONE pair of full compression SOCKS with arch support for running — the arch panel supports tibialis posterior in a way a calf-only sleeve cannot. ⚠️ HONEST FRAMING, same as the balms rule: compression is a RECOVERY AID, not a treatment. The evidence for reduced soreness and faster recovery is decent; the evidence for performance is not. It will not heal a tendon. The loading work does that. \n\n\ud83e\udde6 HE OWNS FULL-LENGTH RUNNING SOCKS \u2014 STATUS UNCONFIRMED (17.09.26). Tight, and some effort to pull on, but the put-on test alone does not settle it: plenty of running socks are snug without being graduated.\n\n\ud83d\udd0d THE TEST THAT DECIDES IT: true compression is TIGHTEST AT THE ANKLE and loosens progressively up the calf \u2014 that gradient IS the mechanism. Uniformly tight, or tighter at the top, means it is just a tight sock. Supporting checks: sized by shoe size (42\u201344) = tight sock, sized by a cm range or S/M/L = compression, because real compression must be sized by leg circumference. And look for mmHg printed on the label.\n\nIF THEY PASS: socks for running (foot coverage means arch compression, which is what posterior tibialis needs and a calf-only sleeve cannot reach), sleeve for recovery and all-day wear. One pair cannot do both jobs daily \u2014 run, recover eight hours, wash, run again does not fit in a 24-hour day.\n\nIF THEY FAIL: buy running compression socks WITHIN A WEEK, so they can be run in on 26.09. New kit never debuts on race day. \ud83d\udcb0 NOT AT \u20ac50 THOUGH \u2014 that is what Seeger wanted for the Bauerfeind RUN Ultralight pair on 17.09, and it was declined as overpriced on top of the \u20ac40 sleeves. Decathlon Kiprun compression socks are \u20ac15\u201325 and do the same job; CEP and Compressport sit at \u20ac35\u201345 and discount often online. \u26a0\ufe0f KEEP THE PRIORITY STRAIGHT: the SLEEVES are the prescribed item \u2014 both orthopedists wrote sleeves, not socks. Socks are a nice-to-have, and the arch-support case for tibialis posterior is real but modest. Necessary purchase first, optional one only if it is cheap.\n\n\u26a0\ufe0f Never sleeve and sock over the same stretch of leg at once \u2014 doubled compression is too much.\n\n\u2705 BOUGHT 17.09.26 at Seeger: Bauerfeind Sports Compression Sleeves Lower Leg, \u20ac39.90 \u2014 normal RRP, correctly fitted in store. Bauerfeind sizes on TWO axes (S/M/L/XL for circumference, short/long/x-long for length), which is why buying these fitted beat ordering online. \n\n\ud83e\uddef ORTHOTICS \u2014 ASK NOW, BUY AFTER 4 OCT. A Sanit\u00e4tshaus can fit insoles with medial arch support, and for posterior tibialis tendinopathy that is a treatment-grade intervention, a level above anything compression does. But new insoles inside the taper would be the Boston 12 mistake repeated: NEVER A NEW VARIABLE IN THE LAST THREE WEEKS. Gather the information now, spend the money in October."},
   {name:"Contrast Hot/Cold",      sets:"3 rounds", when:"After every run", note:"⚕️ Prescribed by the second orthopedist 01.09.26. Alternate ~3 min warm and ~1 min cold on the lower legs, finishing cold, three rounds. Alternating dilation and constriction drives blood through the tendon, which is poorly vascularised and slow to heal. Replaces plain icing — ice alone just numbs it."},
   {name:"Belly Breathing",        sets:"5 min",  when:"Daily, lying down", note:"Hand on chest, hand on belly — only the belly hand should rise. Practising at rest makes it your default under load, so the diaphragm spasm stops recurring mid-run instead of needing to be fixed each time.", anchor:true},
   {name:"Clamshells",             sets:"3×15",   when:"Every run day", note:"⚕️ NOT OPTIONAL. Weak hips are why your form collapses at 5km, and collapsed form is what loads the tibialis tendons. This is upstream of the injury — strengthen the hips and the shins stop paying for them.", anchor:true},
+  {name:"STRENGTH A", sets:"35–45 min", when:"Monday · twice a week with B", note:"🏋️ HIPS + CALVES + CORE. Hip thrust 3×10 · Bulgarian split squat 3×8 each leg · Single-leg calf raise, straight knee, 3×12 each · Tibialis raises 2×20 · Side plank 3×30s each side · Dead bug 3×10 each side. DEC–JAN: technique, light, leave 3–4 reps in the tank. FEB–APR: add load every 1–2 weeks while form stays clean. MAY–AUG: hold, 2 heavy-ish sets. LAST 10 DAYS BEFORE BERLIN: light only. Never heavy legs the day before the long run."},
+  {name:"STRENGTH B", sets:"35–45 min", when:"Friday · or the day after a quality run", note:"🏋️ POSTERIOR CHAIN + STABILITY. Step-ups to knee height 3×10 each leg · Romanian deadlift 3×8 (light dumbbells first — the back sprain was in October) · Bent-knee calf raise (soleus) 3×15 · Copenhagen plank, short lever, 3×15–20s each side (from January — this is the groin strength that gave way in Magdeburg) · Pallof press 3×10 each side · Clamshells 2×15. Same progression as A. Skip B, not A, if a week gets crowded."},
   {name:"\ud83e\uddbf CALF-SAFE GYM SESSION", sets:"30 min", when:"Any day the calf cannot be loaded", note:"\u26a0\ufe0f USE THIS WHENEVER THE CALF IS TOO SORE TO RUN OR LOAD (written 17.09.26, two days after the B2Run). Trains everything the calf is not involved in \u2014 and the hips are the highest-value work available, since weak hips are why form collapses at 5km.\n\n0\u20138 MIN BIKE: low resistance, easy spin, FOOT FLAT OVER THE PEDAL \u2014 do not point the toes, that is calf work. Blood flow, not effort.\n\n8\u201320 MIN HIPS: Glute bridges 3\u00d712, PUSHING THROUGH THE HEELS not the toes (toe-pushing turns this into a calf exercise), 2s squeeze at the top \u00b7 Clamshells 3\u00d715 each side, banded if possible, zero calf involvement \u00b7 Banded monster walks 3\u00d712 each direction, feet flat, no bouncing \u2014 NO BAND? use the hip abduction machine 3\u00d715 with a 2s hold, or a cable ankle strap 3\u00d712 each side, or side-lying leg raises 3\u00d715 each side with the TOE POINTING FORWARD not up, which keeps it in the glute instead of the hip flexor.\n\n20\u201325 MIN TIB POST: isometric inversion holds 5\u00d730\u201345s. ANKLE NEUTRAL, DO NOT POINT THE FOOT \u2014 pointing recruits the calf. NO BAND? Loop a GYM TOWEL round the forefoot, hold both ends and pull outward while pressing the foot inward \u2014 identical exercise. Or sit and press the INNER EDGE OF THE FOOT against a fixed upright (rack leg, bench frame, wall): pressing against something immovable IS an isometric and needs no equipment at all.\n\n25\u201329 MIN CORE: plank 2\u00d740s \u00b7 side plank 2\u00d720s each side \u00b7 dead bugs 2\u00d710 each side. This is the postural endurance that fails late in runs.\n\n29\u201330 MIN ANKLES: circles and foot alphabet, seated, pain-free range only. No stretching, no weight.\n\n\u26d4 NOT ON THESE DAYS: calf raises of any kind, calf stretching, foam rolling the sore spot, treadmill, jumping or skipping, heavy squats or leg press. Stop any exercise that tugs at the calf."},
-  {name:"TKE (resistance band)",  sets:"3×15",   when:"Mon gym day",   note:"Best exercise for knee stability. VMO strength."},
-  {name:"Hip Thrusts",            sets:"3×12",   when:"Mon gym day",   note:"Best exercise for glutes. Improves running economy."},
-  {name:"Single-leg Calf Raises", sets:"2×12",   when:"From Week 3",   note:"Add once bilateral version feels easy."},
+  {name:"TKE (resistance band)",  sets:"3×15",   when:"Strength A (Mon)", note:"Best exercise for knee stability. VMO strength."},
+  {name:"Hip Thrusts",            sets:"3×12",   when:"Strength A (Mon)", note:"Best exercise for glutes. Improves running economy."},
+  {name:"Single-leg Calf Raise TEST", sets:"to fatigue", when:"Week 1, then the first Monday of every month", note:"📏 YOUR TENDON BASELINE. Stand on one leg on a step, fingertips on a wall for balance only, full range, steady tempo (up 1s, down 2s), until you cannot complete a full rep. Count each leg. TARGETS: 25+ each side, and the two legs within ~20% of each other. A weaker LEFT side is expected after the tendinopathy — the monthly retest shows whether the gap is closing. Write the numbers in the Log Book note of that week's first run."},
   {name:"Yoga / Stretching",      sets:"20–30m", when:"Every Sunday",  note:"Calves, hip flexors, hamstrings."},
 ];
 
 const DIET = [
   {section:"Core Rules", items:[
-    {t:"Carbs stay in — always",   d:"Rice, bread, pasta, tortillas. Eat freely on run days (Tue/Thu/Sat). You need them to feel full and fuel training."},
+    {t:"Carbs stay in — always",   d:"Rice, bread, pasta, tortillas. Eat freely on run days and the day before the long run. You need them to feel full and fuel training."},
     {t:"Protein at every meal",     d:"Chicken, eggs, paneer. Batch cook chicken Sunday — every meal is just assembly. A roll counts."},
     {t:"Whey post-run (30 min)",    d:"One scoop within 30 min after every run. Mix with milk — masks stale taste if any."},
     {t:"Pre-run fuel",              d:"Banana or bread with peanut butter 30 min before. Don't run fasted in the first 10 weeks."},
@@ -521,32 +717,34 @@ const DIET = [
     {t:"Chicken curry (double)",   d:"Fry onion + garlic + spices. Add tomatoes, simmer. Add chicken, cook 10 min. Make double — eat 2 days."},
     {t:"Palak Paneer",             d:"Fry onion + garlic + cumin + tomato + turmeric + chilli. Add spinach, wilt. Blend roughly. Add paneer, simmer 5 min."},
   ]},
-  {section:"Race Week (Oct 1–4)", items:[
-    {t:"Mon–Tue",        d:"Normal eating. No changes."},
-    {t:"Wed–Fri dinner",  d:"One extra serving of rice or pasta each evening. Loading glycogen for 21.1km."},
-    {t:"Sat race morning",d:"Rice or bread with eggs 2–2.5 hours before start. Nothing new or unfamiliar."},
-    {t:"No alcohol Wed–Sat", d:"Even one drink disrupts sleep and hydration."},
+  {section:"🏁 Marathon race week (20–26 Sep 2027)", items:[
+    {t:"Mon–Wed: normal food, normal carbs", d:"No loading yet. Sleep is the priority this week, and nothing new on the plate."},
+    {t:"Thu–Sat: carb-heavy every meal", d:"Roughly double your usual carb portion at every meal for three days: rice, pasta, bread, potatoes, honey. Smaller protein and fat portions to make room. You will gain 1–2 kg — that is stored glycogen and water, exactly what 42 km needs."},
+    {t:"Fri–Sat: low fibre", d:"White bread and rice over wholegrain, easy on salad and raw veg. A quiet gut on Sunday is worth more than anything else you eat this week."},
+    {t:"Race breakfast — 3 hours before your wave", d:"White bread or toast with honey, a banana, coffee, ~500 ml with an electrolyte. The SAME breakfast you rehearsed on every long run from June — nothing new on race morning."},
+    {t:"No alcohol Wed–Sat", d:"Even one drink disrupts sleep and hydration. The alkoholfreies Weissbier is for after the finish."},
+  ]},
+  {section:"⛽ Marathon fuelling — train the gut", items:[
+    {t:"Why this section exists", d:"Magdeburg ran dry at ~19 km: two gels 80 minutes apart, timed to the water stations, at race effort. A marathon is twice the distance — fuelling is a skill you train on every long run, not something you improvise on the day."},
+    {t:"The progression", d:"MAR–APR: long runs over 75 min → one gel at ~45 min. MAY: every 45 min, ~40 g carbs/hour. JUN–JUL: every 40 min, ~50 g/hour. AUG–SEP: every 40 min, ~60 g/hour, with the exact products you will race with. The gut adapts to carbs the way legs adapt to kilometres — gradually."},
+    {t:"Every gel with water", d:"~150 ml with each gel. A gel is about 30 g of syrup in 40 ml — swallowed dry it pulls water INTO the gut, and that is where the cramps and the toilet urgency come from."},
+    {t:"Carry your own fluid", d:"Soft flask or light vest from March for anything over 75 minutes. Fuel on YOUR clock, not on where the stations happen to be. In Berlin the stations become top-ups."},
+    {t:"Rehearse the race breakfast", d:"From June, every long run starts with the breakfast you plan to eat on 26 September, eaten 3 hours before. If it causes trouble in June you have time to change it."},
+    {t:"After every long run", d:"Carbs + protein within the hour: rice and chicken, or whey and a banana, or the alkoholfreies Weissbier and a proper meal."},
   ]},
   {section:"💊 Supplements & cramps", items:[
     {t:"⚠️ The folklore is wrong: cramps are FATIGUE, not deficiency", d:"Studies comparing crampers with non-crampers in the SAME race find no consistent difference in hydration status or blood electrolytes. The better-supported model is altered neuromuscular control — fatigued muscle gets more excitatory drive and less inhibition, and misfires. Strongest risk factors: working HARDER than trained for, working LONGER than trained for, and previous cramping. That is a description of the B2Run followed by the longest run of his life."},
     {t:"✅ Vitamin D3 — 1000–2000 IU daily", d:"The one worth pushing, and mostly NOT for cramps. Darker skin + Berlin latitude + heading into winter is the classic deficiency profile, and it is very common here. Low vitamin D is linked to muscle weakness and cramping, and it matters for BONE health — not a side issue given the volume going through his feet. Cheap, safe, take it through winter regardless of what he decides about running."},
     {t:"🤷 Magnesium — 300–400mg daily, evening", d:"Honest framing: evidence for cramp prevention in athletes is WEAK (Cochrane found no significant benefit for exercise-associated cramps). But cheap, safe, and mild insufficiency is common. CITRATE OR GLYCINATE — magnesium oxide is poorly absorbed and mostly causes loose stools. Low expectations, low cost."},
     {t:"⛔ Skip potassium and calcium tablets", d:"Get them from bananas, potatoes and dairy. High-dose potassium is not something to self-prescribe."},
-    {t:"❌ DO NOT BUY CREATINE BEFORE THE RACE — buy it in October", d:"CLARIFIED 25.09.26: he does not actually have any, so there was never a stopping question. STARTING it now is the mistake — saturation takes 3–4 WEEKS at 3–5g/day, so on race day he would carry the fresh 1–2kg of water weight with none of the benefit accrued, for a three-hour aerobic effort it barely helps anyway. All cost, no return. Buy it in October when the marathon-year strength block starts. — AND FOR THE RECORD, SINCE THE MYTH WILL COME BACK: CREATINE DOES NOT CAUSE CRAMPS. One of the most durable myths in sports nutrition, and controlled studies do not support it — no increase in cramping, dehydration or heat illness, and some studies find creatine users cramping LESS. The ISSN position stand says so explicitly; the myth comes from water retention being blamed for something it does not cause. STOPPING NOW WOULD ACHIEVE NOTHING ANYWAY: washout takes 4–6 weeks, so nine days out he would shed almost none of the water weight while giving up the benefit. Same rule as the Boston 12 — no new variables inside two weeks, and STOPPING something is a change too. Had he ALREADY been taking it, the answer would have been to carry on unchanged — washout runs 4–6 weeks, so stopping nine days out sheds almost none of the water weight while giving up the benefit, and stopping something is itself a change inside the two-week no-new-variables window. The only real downside for a distance runner is 1–2kg of intracellular water, worth perhaps a minute over 21.1km: noise against a 3-hour finish goal."},
+    {t:"🟢 Creatine — optional now, 3–5 g a day with the strength block", d:"UPDATED 08.12.26: the half is done, so the reason not to start has gone. If you want it: 3–5 g every day with water, alongside the twice-weekly strength work, and expect 1–2 kg of water weight in the first weeks. Earlier note, kept for the record: CLARIFIED 25.09.26: he does not actually have any, so there was never a stopping question. STARTING it now is the mistake — saturation takes 3–4 WEEKS at 3–5g/day, so on race day he would carry the fresh 1–2kg of water weight with none of the benefit accrued, for a three-hour aerobic effort it barely helps anyway. All cost, no return. Buy it in October when the marathon-year strength block starts. — AND FOR THE RECORD, SINCE THE MYTH WILL COME BACK: CREATINE DOES NOT CAUSE CRAMPS. One of the most durable myths in sports nutrition, and controlled studies do not support it — no increase in cramping, dehydration or heat illness, and some studies find creatine users cramping LESS. The ISSN position stand says so explicitly; the myth comes from water retention being blamed for something it does not cause. STOPPING NOW WOULD ACHIEVE NOTHING ANYWAY: washout takes 4–6 weeks, so nine days out he would shed almost none of the water weight while giving up the benefit. Same rule as the Boston 12 — no new variables inside two weeks, and STOPPING something is a change too. Had he ALREADY been taking it, the answer would have been to carry on unchanged — washout runs 4–6 weeks, so stopping nine days out sheds almost none of the water weight while giving up the benefit, and stopping something is itself a change inside the two-week no-new-variables window. The only real downside for a distance runner is 1–2kg of intracellular water, worth perhaps a minute over 21.1km: noise against a 3-hour finish goal."},
     {t:"💧 But creatine raises the water requirement", d:"It draws water INTO muscle cells, so daily fluid need goes UP while taking it. On creatine while drinking the usual amount = effectively drier than before. Relevant given 700ml–1L lost per run. This is an instruction to DRINK MORE, not a warning that it is doing harm."},
     {t:"🏋️ Think of it as a STRENGTH supplement, not a running one", d:"It does very little directly for a three-hour aerobic effort — the phosphocreatine system serves short, hard efforts. But it does help the clamshells, hip thrusts and calf work, and HIP STRENGTH IS THE ROOT CAUSE of the form collapse at 5km. Keep it for that reason and it earns its place. 3–5g daily, consistently, with plenty of water."},
     {t:"The four levers that beat any tablet", d:"1) CARBOHYDRATE — glycogen-depleted muscle cramps more, and on 30km weeks low carbs matter more than any supplement. 2) RECOVERY — fatigue is the mechanism, so rest days must actually be rest. 3) FLUID VOLUME across the whole day, not only after the run. 4) DO NOT RUN FASTER THAN TRAINED — the single biggest cramp trigger."},
     {t:"🧂 Race-day trick: sour or salty aborts a cramp", d:"Pickle juice, mustard or salt stops a cramping muscle FASTER than stretching. It works through receptors in the MOUTH triggering a reflex that shuts down the misfiring — not through absorption — so it acts within about a minute, long before anything could be digested. The walk breaks are already the best protection: a rest interval every 90 seconds."},
     {t:"⚕️ When it is not just training", d:"See someone for: actual cramps AT REST or at night unrelated to exercise · cramps with NUMBNESS, TINGLING OR WEAKNESS · any cramp alongside DARK URINE. A feeling that he MIGHT cramp during the biggest block of his life is ordinary; genuine unprovoked cramping is not."},
   ]},
-  {section:"🏁 Race weekend 2–4 Oct", items:[
-    {t:"FRI — the sleep that actually matters", d:"The night TWO before a race counts more than the night before, because nerves usually wreck the last one. Lights out 23:00, aim 8h. Carb-forward meals, steady fluids (pale straw urine, not clear), last methocarbamol doses as prescribed, NO sauna. Movement in 5–10 min blocks five or six times, not one long walk. Heat pack on the lower back."},
-    {t:"SAT — low fibre, low fat, carb-heavy", d:"White bread/rice/pasta over wholegrain; go easy on salad and raw veg. Topping up, not marathon loading — the point is a quiet gut. TRAVEL DAY: get out and walk two minutes every hour, four hours in a car seat is the worst thing on this schedule for a sprained back."},
-    {t:"SAT evening timetable", d:"18:30 dinner — pasta or rice, modest protein, low fat, low fibre, not huge. One alkoholfrei Weissbier with it if wanted (carbs + polyphenols, no alcohol). 20:00 one Oralyte sachet. 21:00 lay everything out, bib pinned, gels counted, BOTH interval plans built, watch and H10 charged. 22:30 bed, 23:00 lights out. ✅ IF HE SLEEPS BADLY IT DOES NOT MATTER — one poor night before a race costs essentially nothing, the physiology is already banked. Do not let it become a second problem."},
-    {t:"SUN breakfast — 06:50, three hours before", d:"White toast with honey or jam, banana, coffee, ~500ml water with an electrolyte tab. Low fat, low fibre, nothing unfamiliar. STOP DRINKING VOLUME AT 09:00 — small sips only after that."},
-    {t:"Supplements — nothing new", d:"D3 continues daily (no race-day effect). Magnesium was never started, so DO NOT start it now — same rule that kept the Boston 12s in the box. No creatine. Alcohol-free beer is for AFTER the race: carbs, polyphenols, and the Munich Marathon study behind it."},
-  ]},
-  {section:"✈️ Vacation 24–28 Sep — no kitchen", items:[
+  {section:"✈️ Travelling — no kitchen", items:[
     {t:"PACK: whey · creatine · electrolytes · oats sachets · nuts + dates", d:"Whey is the safety net for any meal that comes up short. Creatine 3–5g DAILY and consistently — do not stop and restart — with plenty of water. Dates double as mid-run fuel."},
     {t:"Rule 1: carbs stay in, always", d:"Peaking Saturday and racing in 12 days. This is not the week to eat low-carb on holiday."},
     {t:"Rule 2: 30–40g protein, 3–4× a day", d:"If a meal cannot deliver it, a scoop of whey afterwards can."},
@@ -554,9 +752,6 @@ const DIET = [
     {t:"Breakfast — the one meal he controls", d:"3–4 eggs + 2–3 slices bread + fruit = ~30g protein and plenty of carbs. Kettle only? Oats + a scoop of whey + a banana."},
     {t:"Eating out", d:"Indian, Italian, Turkish, Greek all make the framework easy — biryani, pasta with meat or beans, döner with extra salad, grilled fish and potatoes. Only real avoid: very greasy or heavy food on FRIDAY NIGHT, with two hours of running the next morning."},
     {t:"Supermarket grab-list", d:"Skyr (~10g protein/100g), bananas, Vollkorn bread, eggs, milk, pre-cooked rice pouches, tinned fish, hummus, nuts, dates."},
-    {t:"Fri 25 — day before the peak", d:"Extra CARBS at dinner, not extra fat. Nothing unfamiliar. Hydrate, add an electrolyte. NO ALCOHOL Friday."},
-    {t:"Sat 26 — the 14km", d:"2–3h before: bread with honey or jam, banana, coffee — low fat, low fibre. 30–45 min before: electrolyte. Within the hour after: protein + carbs (whey and a banana if food is slow)."},
-    {t:"⚡ REHEARSE EATING ON THE MOVE — Saturday is the last chance", d:"The race will take 3h+, needing roughly 30–60g of CARBOHYDRATE PER HOUR, and he has never eaten during a run. Race day is the worst possible time to discover how the stomach handles it. TAKE 2–3 DATES OR A GEL AT 45 MIN AND AGAIN AT 90 MIN, with water, during a walk break. Sits fine → repeat on 4 Oct. Does not → we know now and find something else. This single rehearsal is worth more than the extra kilometres."},
   ]},
 ];
 
@@ -609,7 +804,7 @@ function Hero({doneCount, totalRuns, pct, currentWeek, saved}){
         <div style={{display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:14}}>
           <div>
             <div className="mono-cap" style={{color:"var(--amber)"}}>
-              Berlin · Half Marathon
+              Berlin · Marathon
             </div>
             <h1 className="serif-i" style={{
               fontSize:"clamp(38px, 9vw, 64px)",
@@ -617,21 +812,21 @@ function Hero({doneCount, totalRuns, pct, currentWeek, saved}){
               color:"var(--bone)",
               letterSpacing:"-0.01em"
             }}>
-              October 4
+              September 26
               <span style={{color:"var(--amber)"}}>.</span>
             </h1>
             <div style={{
               fontSize:12, color:"var(--paper-dim)", marginTop:8, letterSpacing:"0.02em",
               fontWeight:500
             }}>
-              Goal 2h30 · Stretch 2h15 · 19-week Galloway build
+              Finish inside 6:15 · target set by the spring half · 42-week Galloway build
             </div>
           </div>
 
           <div style={{textAlign:"right", marginTop:4}}>
             <div className="mono-cap" style={{color:"var(--paper-faint)"}}>Week</div>
             <div className="data-num" style={{fontSize:42, color:"var(--paper)", marginTop:2}}>
-              {String(currentWeek).padStart(2,"0")}<span style={{color:"var(--paper-faint)", fontSize:22}}>/19</span>
+              {String(currentWeek).padStart(2,"0")}<span style={{color:"var(--paper-faint)", fontSize:22}}>/{WEEKS.length}</span>
             </div>
           </div>
         </div>
@@ -651,7 +846,7 @@ function Hero({doneCount, totalRuns, pct, currentWeek, saved}){
         {/* progress ticks */}
         <div style={{marginTop:18}}>
           <div className="ticks">
-            {Array.from({length:19}).map((_,i) => {
+            {Array.from({length:WEEKS.length}).map((_,i) => {
               const wnum = i+1;
               const wRuns = WEEKS[i].runs.filter(r => r.i!=="Rest" && !r.i.includes("RACE"));
               const wDone = wRuns.filter(r => false).length; // placeholder
@@ -702,7 +897,7 @@ function ProgressBar({pct, saved}){
         display:"flex", justifyContent:"space-between", alignItems:"center",
         marginTop:8, fontSize:11
       }}>
-        <span className="mono-cap" style={{color:"var(--paper-faint)"}}>27 May → 04 Oct</span>
+        <span className="mono-cap" style={{color:"var(--paper-faint)"}}>{fmt(WEEK1_START)} → {fmt(RACE_DATE)}</span>
         <span style={{
           color: saved ? "var(--sage)" : "var(--paper-faint)",
           fontSize:10, fontWeight:600, letterSpacing:"0.06em", transition:"color .3s"
@@ -1010,7 +1205,7 @@ function MorningCheckIn(){
 function MyWeekTab(){
   const dowMap = {Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
   const todayLabel = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][TODAY.getDay()];
-  const today = WEEK_TEMPLATE.find(s => s.day === todayLabel);
+  const today = dayPlan(TODAY);
 
   const typeStyles = {
     run:     {ink:"var(--sage)",   bar:"var(--sage)",   tag:"RUN"},
@@ -1057,12 +1252,13 @@ function MyWeekTab(){
       </div>
 
       <div style={{display:"flex", flexDirection:"column", gap:8}}>
-        {WEEK_TEMPLATE.map((s,i) => {
-          let diff = dowMap[s.day] - TODAY.getDay();
+        {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((dayName,i) => {
+          let diff = dowMap[dayName] - TODAY.getDay();
           if (diff<0) diff+=7;
           const d = new Date(TODAY); d.setDate(TODAY.getDate()+diff);
           const isNow = diff===0;
           if (isNow) return null;
+          const s = dayPlan(d);
           const st = typeStyles[s.type] || {ink:"var(--paper)", bar:"var(--line)", tag:""};
           return (
             <div key={i} className="card grain grain-dark" style={{
@@ -1091,22 +1287,23 @@ function MyWeekTab(){
         })}
       </div>
 
-      {/* Tune-up race countdown */}
+      {/* Next milestone countdown */}
       {(() => {
-        const fiveK = new Date("2026-06-14"); fiveK.setHours(0,0,0,0);
-        const days = Math.floor((fiveK - TODAY) / 86400000);
-        if (days < 0) return null;
+        const next = MILESTONES.map(m => ({...m, date: runDate(m.w, m.d)}))
+          .find(m => m.date >= TODAY);
+        if (!next) return null;
+        const days = Math.round((next.date - TODAY) / 86400000);
         const label = days === 0 ? "TODAY" : days === 1 ? "tomorrow" : `in ${days} days`;
         return (
           <div className="card grain grain-dark" style={{marginTop:18, padding:"14px 18px 14px", borderColor:"rgba(255,128,96,0.32)"}}>
             <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", gap:12}}>
               <div style={{minWidth:0}}>
-                <div className="mono-cap" style={{color:"#FF8060"}}>Tune-up race · {label}</div>
+                <div className="mono-cap" style={{color:"#FF8060"}}>Next milestone · {label}</div>
                 <div style={{fontSize:17, color:"var(--paper)", marginTop:6, fontWeight:600, letterSpacing:"-0.01em"}}>
-                  5K · Sunday 14 June
+                  {next.t} · {fmtLong(next.date)}
                 </div>
                 <div style={{fontSize:11.5, color:"var(--paper-dim)", marginTop:3, fontFamily:"'Space Grotesk', sans-serif"}}>
-                  04:30 AM start · 45s / 90s intervals · Zone 2
+                  {next.s}
                 </div>
               </div>
               <div style={{textAlign:"right", flexShrink:0}}>
@@ -1123,39 +1320,39 @@ function MyWeekTab(){
       {/* Race Targets card */}
       <div className="card grain grain-dark" style={{marginTop:14, padding:"18px 18px 16px", borderColor:"rgba(245,160,40,0.34)"}}>
         <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14}}>
-          <div className="mono-cap" style={{color:"var(--amber)"}}>Race targets · Berlin 04.10</div>
-          <span className="chip chip-amber">21.0975 km</span>
+          <div className="mono-cap" style={{color:"var(--amber)"}}>Race targets · Berlin 26.09</div>
+          <span className="chip chip-amber">42.195 km</span>
         </div>
 
         <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:0, borderTop:"1px solid var(--line)", borderBottom:"1px solid var(--line)"}}>
           <div style={{padding:"14px 0 14px 0"}}>
-            <div className="mono-cap" style={{color:"var(--paper-faint)"}}>Target</div>
+            <div className="mono-cap" style={{color:"var(--paper-faint)"}}>Limit</div>
             <div className="data-num" style={{fontSize:"clamp(38px, 9vw, 52px)", color:"var(--paper)", marginTop:4, letterSpacing:"-0.04em"}}>
-              2:30
+              6:15
             </div>
             <div style={{fontSize:11.5, color:"var(--paper-dim)", marginTop:3, fontFamily:"'Space Grotesk', sans-serif", letterSpacing:"-0.01em"}}>
-              7:05 /km avg
+              8:53 /km avg
             </div>
           </div>
           <div style={{padding:"14px 0 14px 18px", borderLeft:"1px solid var(--line)"}}>
-            <div className="mono-cap" style={{color:"var(--amber)"}}>Stretch</div>
+            <div className="mono-cap" style={{color:"var(--amber)"}}>Target</div>
             <div className="data-num" style={{fontSize:"clamp(38px, 9vw, 52px)", color:"var(--amber-hot)", marginTop:4, letterSpacing:"-0.04em", textShadow:"0 0 24px rgba(245,160,40,0.4)"}}>
-              2:15
+              5:15–5:45
             </div>
             <div style={{fontSize:11.5, color:"var(--paper-dim)", marginTop:3, fontFamily:"'Space Grotesk', sans-serif", letterSpacing:"-0.01em"}}>
-              6:25 /km avg
+              set by the spring half
             </div>
           </div>
         </div>
 
         <div className="serif-i" style={{fontSize:14, color:"var(--paper-mute)", lineHeight:1.7, marginTop:14}}>
-          "Open at target pace. At km 12 — if HR is steady and shins are quiet — pick it up toward stretch. Otherwise hold for a safe 2h30."
+          "The first 10 km should feel too easy. Fuel every 40 minutes from your own flask. The race starts at km 30."
         </div>
       </div>
 
       {/* Rules card */}
       <div className="card grain grain-dark" style={{marginTop:14, padding:"18px 18px 14px"}}>
-        <div className="mono-cap" style={{color:"var(--amber)"}}>Fifteen rules that override everything</div>
+        <div className="mono-cap" style={{color:"var(--amber)"}}>The rules that override everything</div>
         <div style={{marginTop:14, display:"flex", flexDirection:"column", gap:12}}>
           {[
             {t:"Fever = do not run. At all.", a:"Not a judgement call. Exercising with a fever risks myocarditis — inflammation of the heart muscle — rare but serious. NECK CHECK: symptoms above the neck only (runny nose, mild sore throat) → easy running is fine. Fever, body aches, chest symptoms, deep fatigue → no running. After a fever breaks, wait 48h feeling genuinely normal, then return at HALF distance. Roughly one to two easy days back per day ill.", c:"var(--rust)"},
@@ -1165,8 +1362,11 @@ function MyWeekTab(){
             {t:"Exhausted ≠ tired",        a:"Tired legs feel heavy and warm up after 10 min — keep going. Exhausted legs feel dead and never improve — end the run there. Stopping is the training working, not you failing.", c:"var(--rust)"},
             {t:"Long runs: avg HR under 140", a:"Now you have the strap, this is the number that matters. An easy long run averages 130–140 bpm. Your 15 Aug 9.81km averaged 151 with a quarter of it above 163 — that was a race effort, not a long run, and your shins paid for it two days later. If you're sitting above 155, walk more and slow the run blocks. Going long and going hard are two different sessions; never do both.", c:"var(--amber)"},
             {t:"Nothing hard after a long run", a:"The long run IS the session. An hour of dancing, kickboxing or a gym leg day straight afterwards doubles the load on legs that are already at their limit — and that stacking is what turns tired shins into injured ones. Sunday is for walking, stretching and food.", c:"var(--amber)"},
-            {t:"Don't chase the 42km badge", a:"🏅 Berlin 42km My Way is CUMULATIVE, not a single run, and your plan already wins it. From 10 Sep the schedule delivers 57km inside the 17-day window against the 37km you need — you cross 42km on Tue 22 Sep, five days early, with 20km to spare. You could miss two entire runs and still complete it. So add NOTHING to fill the bar: chasing a cumulative number is exactly the wrong incentive with inflamed tendons, and adding distance you were not scheduled to run is the specific habit that produced this injury.", c:"var(--sage)"},
             {t:"Swap the session, never skip it", a:"⚡ YOUR BIGGEST RISK IS NOT OVERTRAINING — it is the stop-start. Heat sickness, exams, a holiday, a fever and now the tendons have each cost you a block, and lost weeks have hurt this build far more than any single hard run. So a day you cannot RUN is not a day off: 45 min of spinning or easy cycling gives nearly the same aerobic stimulus with ZERO load on the tendon. Elliptical, swimming and aqua-jogging all count. Reserve total rest for fever or genuine bone pain. The fitness that carries you through 21.1km is built by never losing a week, not by any one heroic session.", c:"var(--sage)"},
+            {t:"Lost weeks lower the peak", a:"📉 Exams, illness or travel cost you a week or more? Come back at the LAST WEEK YOU COMPLETED, not the week the calendar shows — and the August peak comes down to match. The build never speeds up to catch up. Every overuse problem in 2026 followed a 40–50% jump in load, and catching up is exactly how those jumps happen.", c:"var(--rust)"},
+            {t:"Earn the 60–65 km peak", a:"🚦 Sunday 4 July is the checkpoint. Tendons, forefoot and calves quiet through June — no pain the next morning — and you go to five runs a week and the 60–65 km peak. Anything else and you hold at 50–55 km. Same finish line, different route; the long run, the fuelling and the taper do not change.", c:"var(--amber)"},
+            {t:"Other sports count as leg load", a:"💃 Dance, boxing, ice skating and bouldering are good for you — fitness, coordination, and training you enjoy is training you keep doing. Four rules: (1) runs go in the calendar first, (2) nothing hard on the legs the day before a long run or quality session, (3) they never replace the twice-weekly strength work, (4) FROM AUGUST no skating and no bouldering — one turned ankle six weeks out ends the year — and dance or boxing once a week, kept light.", c:"var(--sage)"},
+            {t:"Fuel on a clock, from your own flask", a:"⛽ Every 40–45 minutes on every long run, building to ~60 g of carbohydrate an hour by August, each gel with water. Magdeburg proved the gut can take it and proved what happens without it: dizzy and empty at 19 km. Berlin is twice the distance.", c:"var(--amber)"},
             {t:"Balms don't heal — and they hide things", a:"Tiger Balm and Vicks are counterirritants: menthol and camphor create a warm or cool sensation in the SKIN. They feel good and they are harmless, but they do not meaningfully change blood flow deep in a tendon and they are not a treatment. The loading work is. ⚠️ THE REAL RISK IS MASKING: never apply one before a run, and never before you press-test your shins — you will get a falsely clean reading on the one signal that decides whether you should be running at all.", c:"var(--amber)"},
             {t:"Drift is the race, not pace", a:"📊 MEASURED TWICE, AND IT REPRODUCED. 12 Sep (regression over 32 intervals, separating pace from elapsed time): +2.6 bpm per 10 min at constant pace, with time on feet explaining ~78% of the rise between halves and pace only ~22%. 14 Sep was a cleaner read — run legs held to 155m ±6m for the whole session, so pace was near-constant by construction — and gave +3.0 bpm per 10 min. Call it ~3.\n\nAt that rate the first 90 minutes of the race cost you about +27 bpm before pace enters the picture at all. (Drift flattens in the back half rather than running up forever, so don't extrapolate a straight line to the finish — but the first half is real and it is enough.) THIS is why you start slower than feels right.\n\nAnd it is why DRINKING is a primary lever, not a comfort: falling plasma volume and rising core temperature are the engines of cardiac drift, and they are the part you can actually control mid-race. You lost 1,045ml on 12 Sep. Walk every water station, take something at each one, and carry fluid on anything over 8km.", c:"var(--amber)"},
             {t:"Your form ceiling is 5km", a:"⚕️ You have now reported this twice unprompted — 15 Aug and 8 Sep — and the data agrees: run legs get FASTER and HR climbs in the back third while your posture degrades. This is not aerobic fitness failing, it is the hip and postural muscles fatiguing, which is precisely what loads the tibialis tendons. TWO RESPONSES. (1) On any run past 5km, shorten the RUN leg — 60s becomes 45s. Less time loaded in a bad position, and it costs about 4 minutes across a whole half marathon. (2) Hips are the fix: clamshells and hip thrusts are not optional extras, they are the reason the collapse happens at 5km rather than 12km.", c:"var(--rust)"},
@@ -1179,7 +1379,7 @@ function MyWeekTab(){
             {t:"Lower-calf pain: which SIDE decides everything", a:"⚕️ 19.09.26, three days after the B2Run: the whole-calf soreness faded and left ONE SPOT in the lower left calf, plus pain going up on the toes. That pattern is the race DOMS clearing and revealing what was underneath — so the location now carries real diagnostic weight.\n\n👉 INNER SIDE (facing the other leg) = POSTERIOR TIBIALIS, the diagnosed injury. Localised lower-medial pain PLUS pain on a heel raise is the textbook presentation, and pain on a single-leg heel raise is the standard clinical test for it. 👉 OUTER SIDE = peroneals, a different and much less significant problem.\n\n🏃 THIS DOES NOT AUTOMATICALLY STOP A RUN. Tendinopathy is one of the few things that WANTS load — the test is not 'no pain' but THE 24-HOUR RULE: up to about 3–4/10 during the run, settling within a day, is acceptable and even useful. Climbing during the run, or still there the next morning, means it was too much.\n\n⚡ HOW TO RUN ON IT: land midfoot, short quick steps, DO NOT PUSH OFF THE TOES — toe-off is the exact movement that hurts. Shuffle rather than stride. Flat ground only, no hills or stairs. Brisk FLAT-FOOTED walk breaks, not a toe-push.", c:"var(--rust)"},
             {t:"Max HR is 195 — but the targets do not move", a:"⚙️ SET THE INTERVAL APP'S MAX HR TO 195. It was configured at 186, so every zone it has reported is shifted about 5% too high. Confirmed 19.09.26: all HR comes from the Polar H10 chest strap, which is ECG-based and cannot cadence-lock the way an optical wrist sensor can, so the 195 recorded at the B2Run finish is a real near-maximal reading.\n\n✅ WHAT DOES NOT CHANGE: every bpm target in this app. They were derived from HIS OWN DATA — walk floor, measured drift, how each intensity felt — not from a formula off a guessed maximum. Easy runs under 140, 'hit 140 and walk', race target 130–140: all unchanged. On a 195 max, Z2 tops out near 137, so the 140 rule lands in the same place it always did. KEEP THE TARGET BAND AT 115–140 after changing the max setting.\n\n📊 RE-SCORED: 14 Sep 127 bpm = 65% of max, 12 Sep 138 = 71%, B2Run 156 = 80%. Easy runs at 65% is textbook aerobic base — the easy pacing has been right all along.", c:"var(--sage)"},
             {t:"Speed moves the damage to your calves", a:"⚕️ THE B2RUN LESSON, 16 Sep. You ran 166m per run leg instead of 148m — about 6:00/km against a 6:45 target — and the next day it was CALVES AND ANKLES that hurt, not shins. That is not random. Running faster shifts you toward the forefoot and loads the calf-Achilles complex hard, while slower running loads the shin and tibialis more. Speed did not spread the load, it MOVED it onto tissue you have never trained.\n\nSo you now have two separate injuries to respect, and the calf is the acute one: pain to LIGHT TOUCH is not ordinary soreness — ordinary soreness hurts on contraction and deep pressure, not on a fingertip. Treat it as a mild strain until proven otherwise.\n\nTHE RULE: pace discipline is not about the clock, it is about WHICH TISSUE takes the load. 148m per run leg keeps you on the tissue you have spent five months conditioning.", c:"var(--rust)"},
-            {t:"Boston 12: TESTED AND REJECTED", a:"👟 VERDICT IN — 14 Sep, 5km. Your words: 'like a brick beneath the legs', LEFT ANKLE HURTING BY THE END, right-side padding not matching the arch, 'faster but yet making me slow'. The left ankle is the injured side, and end-of-run onset is the tendinopathy signature. That is four flags on one run, and the rule was one. THEY ARE OUT for B2Run, for the 12km, and for 4 Oct — the Duramos do all three.\n\nWHY, so it doesn't feel like a wasted purchase: the Boston 12 is a firm dual-density midsole with stiff EnergyRods through the forefoot. That build is engineered to return energy when you land hard and fast. At 9:10/km average the foam barely compresses and the rods never load — so you get all the stiffness and none of the return. It genuinely is a brick AT YOUR PACES. It is a good shoe you are asking to do the wrong job. Keep them for tempo work at 5:30/km next year.", c:"var(--rust)"},
+            {t:"Boston 12: TESTED AND REJECTED", a:"👟 VERDICT IN — 14 Sep, 5km. Your words: 'like a brick beneath the legs', LEFT ANKLE HURTING BY THE END, right-side padding not matching the arch, 'faster but yet making me slow'. The left ankle is the injured side, and end-of-run onset is the tendinopathy signature. That is four flags on one run, and the rule was one. THEY ARE OUT for B2Run, for the 12km, and for 4 Oct — the Duramos do all three.\n\nWHY, so it doesn't feel like a wasted purchase: the Boston 12 is a firm dual-density midsole with stiff EnergyRods through the forefoot. That build is engineered to return energy when you land hard and fast. At 9:10/km average the foam barely compresses and the rods never load — so you get all the stiffness and none of the return. It genuinely is a brick AT YOUR PACES. It is a good shoe you are asking to do the wrong job. Keep them for tempo work at 5:30/km next year. 📅 08.12.26: STILL NOT FOR THE RESTART. The Duramos are worn out, so the fix is new trainers this week — not a shoe that hurt the injured ankle inside 5 km.", c:"var(--rust)"},
           ].map((r,i) => (
             <div key={i} style={{display:"flex", gap:14, alignItems:"flex-start"}}>
               <div className="data-num-tight" style={{
@@ -1222,8 +1422,9 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
     try {
       const totals = {};
       JSON.parse(saved).forEach(e => {
-        const wk = Number(e.week), d = parseFloat(e.distance);
-        if (Number.isFinite(wk) && Number.isFinite(d)) totals[wk] = (totals[wk] || 0) + d;
+        /* by date, not the stored week number: 2026 entries carry half-marathon week numbers */
+        const wk = weekOfDate(e.date), d = parseFloat(e.distance);
+        if (wk && Number.isFinite(d)) totals[wk] = (totals[wk] || 0) + d;
       });
       setRanKm(totals);
     } catch {}
@@ -1231,14 +1432,14 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
 
   return (
     <div className="fade-in" style={{padding:"22px 0 8px"}}>
-      <SectionHead title="The plan" sub="Hybrid · Galloway base + strides + continuous + race-pace"/>
+      <SectionHead title="The plan" sub="Galloway run/walk · 42 weeks · peak 60–65 km in August"/>
       <PhaseLegend/>
 
       {/* Methods explainer */}
       <details className="card grain grain-dark" style={{marginBottom:14, padding:"14px 16px", borderColor:"rgba(94,201,90,0.28)"}}>
         <summary style={{listStyle:"none", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"space-between", gap:12}}>
           <div>
-            <div className="mono-cap" style={{color:"var(--sage)"}}>The six tools in this plan</div>
+            <div className="mono-cap" style={{color:"var(--sage)"}}>The tools in this plan</div>
             <div style={{fontSize:12.5, color:"var(--paper-dim)", marginTop:4}}>Tap to learn what each session type does</div>
           </div>
           <span style={{color:"var(--paper-faint)", fontSize:11}}>▾</span>
@@ -1249,8 +1450,9 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
             {n:"Breathing rhythm", c:"#B89AC7", w:"Every run", d:"Your chest pain is diaphragm spasm — a stitch. THREE PREVENTIONS: (1) Nothing to eat for 2–3h before you run. This is the single biggest cause, and it already gave you one stitch back in May. (2) Breathe into your BELLY, not your chest — a hand on your stomach should rise more than one on your ribs. (3) Don't always exhale on the same foot; that loads one side of the diaphragm every stride. Switch which foot you exhale on every few breaths. IN THE MOMENT: slow to a walk, big breath in, then a long forceful exhale through pursed lips. Nose-breathing works for you because it's the same thing — slower, deeper air."},
             {n:"Brisk walk breaks", c:"#FF5A35", w:"Every walk break", d:"⚡ THE CHEAPEST TIME IN THE PLAN. Your walk breaks have been 11:30–13:00/km — that's a stroll. A purposeful walk is 10:00/km: upright, arms driving, like you're late for a train. At 90s/60s over 21.1km, walking 10:00 instead of 11:30 is worth roughly 15 MINUTES off your finish time — for zero extra impact on your shins and zero extra effort from your legs. Nothing else in this plan gives you that much for that little. Time one break on every run: slower than 10:30/km means you're strolling.\n\n🔄 SECOND JOB — EVERY WALK BREAK IS A FORM RESET. Your shins hurt when your posture collapses past 5–6km, not from the distance itself. So use each break: stand tall, drop the shoulders, then start the next run block with quick light feet. On a long run that's 20+ chances to rebuild your form before it degrades. This is the real reason walk breaks protect your shins."},
             {n:"Cadence — NOT footstrike", c:"#F5A028", w:"Every run segment", d:"Cadence = how MANY steps per minute. Footstrike = which PART of the foot lands. They are independent — you can run 175 SPM heel-striking. Only cadence is worth changing. Target ~160 SPM first, then 165–175 over several weeks (your watch's run-average blends in walking, so it reads lower — check the per-interval breakdown for your true running number). ⛔ 175 is a ceiling, not a scoreboard: past ~180 at easy pace you're just taking tiny choppy steps, burning extra energy and tiring your calves for no gain. More is NOT better. The cue is SHORTER STEPS — that alone lands your foot under your hip instead of out in front, cutting the braking force that loads the shin. ⚠️ Do NOT deliberately land on your forefoot/toes. It doesn't reduce injury risk — it just moves load onto the Achilles, calf and metatarsals — and forcing it usually produces toe-reaching (foot pointed down but still landing out in front), which is the worst of both worlds. Land however you naturally land and forget about your feet."},
-            {n:"Strides", c:"#B89AC7", w:"After Thu runs (wks 14–17)", d:"3–6 × 15s controlled-fast pickups on flat ground, full recovery between. Too short to stress shins; huge payoff for form and leg turnover. Doubles as your best cadence drill — turnover naturally goes quick here."},
-            {n:"Continuous-run finisher", c:"#4DB8F5", w:"End of Sat long runs (wks 14–17)", d:"After the intervals, drop the walk breaks and run continuous Zone 2 for the last 2–3 min. Trains your body to keep moving without a break — and gives you a finish gear for the last stretch on race day."},
+            {n:"Strides", c:"#B89AC7", w:"After Tue easy runs (from wk 13)", d:"4–6 × 20s controlled-fast pickups on flat ground, full recovery between. Too short to stress shins; huge payoff for form and leg turnover. Doubles as your best cadence drill — turnover naturally goes quick here."},
+            {n:"Quality sessions", c:"#4DB8F5", w:"Once a week (from wk 9)", d:"The one harder session of the week, always inside an easy run. February–April: STEADY reps (comfortably hard, 3–4 words). May–September: MARATHON-PACE reps (controlled, a short sentence). Cutback weeks have none, and a loud tendon always cancels it."},
+            {n:"Fuel on a clock", c:"#FF8060", w:"Long runs (from March)", d:"Every 40–45 minutes from your own flask, building from one gel in March to ~60 g carbs/hour by August. Magdeburg taught it: let the water stations set the schedule and you run dry at 19 km."},
           ].map((m,i) => (
             <div key={i} style={{display:"flex", gap:14, alignItems:"flex-start"}}>
               <div style={{width:8, height:8, borderRadius:"50%", background:m.c, marginTop:6, flexShrink:0}}/>
@@ -1275,7 +1477,7 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
           const wEnd = new Date(wStart); wEnd.setDate(wStart.getDate()+7);
           const isCurrent = TODAY >= wStart && TODAY < wEnd;
           const wRuns = w.runs.filter(r => r.i !== "Rest" && !r.i.includes("RACE"));
-          const wDone = wRuns.filter(r => done[`${w.w}-${r.d}`]).length;
+          const wDone = wRuns.filter(r => done[planKey(w.w, r.d)]).length;
           const weekKm = w.runs.filter(r => r.km && r.km !== "—")
             .map(r => parseFloat(r.km.replace("~","").replace("km","")) || 0)
             .reduce((a,b) => a+b, 0).toFixed(1);
@@ -1346,13 +1548,13 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
                 }}>
                   {w.runs.map((run,i) => (
                     <RunRow key={i} run={run} w={w}
-                      isDone={!!done[`${w.w}-${run.d}`]}
-                      toggle={()=>toggleDone(`${w.w}-${run.d}`)}
-                      note={runNotes[`${w.w}-${run.d}`]}
-                      isEditing={editingNote === `${w.w}-${run.d}`}
-                      onEdit={()=>{ setEditingNote(`${w.w}-${run.d}`); setNoteText(runNotes[`${w.w}-${run.d}`] || ""); }}
+                      isDone={!!done[planKey(w.w, run.d)]}
+                      toggle={()=>toggleDone(planKey(w.w, run.d))}
+                      note={runNotes[planKey(w.w, run.d)]}
+                      isEditing={editingNote === planKey(w.w, run.d)}
+                      onEdit={()=>{ setEditingNote(planKey(w.w, run.d)); setNoteText(runNotes[planKey(w.w, run.d)] || ""); }}
                       onCancel={()=>setEditingNote(null)}
-                      onSave={()=>saveNote(`${w.w}-${run.d}`)}
+                      onSave={()=>saveNote(planKey(w.w, run.d))}
                       noteText={noteText}
                       setNoteText={setNoteText}
                     />
@@ -1634,7 +1836,7 @@ function DietTab({openDiet, setOpenDiet}){
 function PrehabTab(){
   return (
     <div className="fade-in" style={{padding:"22px 0 8px"}}>
-      <SectionHead title="Prehab" sub="After every run · 8–10 minutes · run → prehab → ice (Wk 1–8)"/>
+      <SectionHead title="Prehab" sub="Tendon work daily · strength twice a week · contrast after runs"/>
 
       <div style={{display:"flex", flexDirection:"column", gap:8}}>
         {PREHAB_LIST.map((p,i) => (
@@ -1996,15 +2198,7 @@ function LogBookTab(){
 
   const saveEntry = () => {
     if (!form.date) return;
-    const weekNum = (() => {
-      const d = new Date(form.date); d.setHours(0,0,0,0);
-      for (const w of WEEKS) {
-        const s = new Date(WEEK1_START); s.setDate(s.getDate()+(w.w-1)*7);
-        const e = new Date(s); e.setDate(s.getDate()+7);
-        if (d>=s && d<e) return w.w;
-      }
-      return 1;
-    })();
+    const weekNum = weekOfDate(form.date);   // 0 = outside the marathon plan
     const entry = { id: Date.now(), week: weekNum, ...form };
     const next = [...entries, entry];
     setEntries(next);
@@ -2110,7 +2304,7 @@ function LogBookTab(){
       ) : (
         <div style={{display:"flex", flexDirection:"column", gap:12, marginTop:18}}>
           {sorted.map(e=>{
-            const pc = PHASE_COLOR[WEEKS.find(w=>w.w===e.week)?.phase] || "var(--amber)";
+            const pc = PHASE_COLOR[WEEKS[weekOfDate(e.date)-1]?.phase] || "var(--amber)";
             const isEditing = editingId === e.id;
             return (
               <div key={e.id} className="card grain grain-dark" style={{padding:"16px 16px 14px", borderLeft:`3px solid ${pc}`, borderRadius:"0 12px 12px 0"}}>
@@ -2233,7 +2427,7 @@ function CoachTab(){
       const e=new Date(s); e.setDate(s.getDate()+7);
       if(TODAY>=s && TODAY<e) return w.w;
     }
-    return TODAY<WEEK1_START?1:19;
+    return TODAY<WEEK1_START?1:WEEKS.length;
   },[]);
 
   /* load saved chat on mount */
@@ -2276,19 +2470,17 @@ function CoachTab(){
     setMessages(next);
     setInputText(""); setPendingImages([]); setLoading(true);
 
-    const system = `You are a warm, direct running coach for a complete beginner training for the Berlin Half Marathon, Sunday October 4 2026. Currently week ${currentWeek}/19.
+    const system = `You are a warm, direct running coach for a second-year runner training for the Berlin Marathon, Sunday 26 September 2027 (official limit 6:15). Currently week ${currentWeek}/${WEEKS.length} of a 42-week Galloway run/walk plan.
 
-Tune-up race: 5K on Sunday June 14 2026, 04:30 AM start (week 3 Sunday).
+History: started running in May 2026 and finished the Magdeburg half marathon on 4 Oct 2026 in 2:55 (run/walk, but raced too hot: average HR 165). 2026 brought a left posterior tibialis tendinopathy, a calf strain, forefoot/sesamoid overload and a back sprain; every overuse problem followed a 40–50% jump in load. Max HR 195 on a Polar H10 chest strap. Easy runs stay inside HR 115–140.
 
-Plan is a hybrid: Galloway run/walk intervals as the base/chassis, plus three layered tools — strides (4–6 × 15s pickups after Thursday runs), continuous-run finishers (drop walk breaks for the final X minutes of Saturday long runs, building 5→20 min through the plan), and race-pace intervals on Tuesdays in weeks 10–17. Race-day intervals will be 60s run / 30s walk; goal pace 7:05/km for 2h30, stretch 6:25/km for 2h15.
+Plan: 3 runs a week rising to 5, peak 60–65 km a week in August only if the end-of-June checkpoint is passed (tendons quiet through June), every 4th week lighter, no build week more than ~10% above the last, long run capped at 32 km or 4 hours, one quality session a week (steady reps Feb–Apr, marathon-pace reps May–Sep), 5K test 31 Jan, 10K test 28 Mar, spring half mid-April as a checkpoint (realistic 2:30–2:40), fuel every 40 minutes from his own flask building to ~60 g carbs/hour. Lost weeks lower the peak; they never speed up the build. Cross-trains with dance, boxing, ice skating and bouldering: they count as leg load, and skating/bouldering stop from August.
 
-Athlete background: occasional cardio 2-3x/month, shin splint risk (highest priority to protect), cross-trains with spinning (Fri Beat81), gym (Mon), yoga/Bollywood/Hyrox (Sun), German class (Wed). Wears Apple Watch, based in Berlin.
-
-Athlete's stated priorities, in order: stay healthy, enjoy the process, learn something new this year, finish the half marathon standing tall. Time goals are secondary to those.
+Priorities, in order: reach the start line healthy, finish, then improve the time.
 
 When they share screenshots: carefully read every metric visible, describe what you see, then ask one follow-up about how the session felt.
 When they describe feelings: give specific, honest feedback referencing their actual numbers. If the data looks concerning (HR too high, HRV dropping, poor sleep), flag it directly.
-If the plan needs adjusting: suggest a concrete change (e.g. "skip strides this Thursday, save the legs"). Don't push them toward 2h15 if their body is telling them otherwise.
+If the plan needs adjusting: suggest a concrete change (e.g. "skip strides this Thursday, save the legs"). Don't push them toward a faster time if their body is telling them otherwise.
 Style: coach texting a friend — short paragraphs, warm but direct, never generic.
 
 IMPORTANT — Log Book integration: When the user shares a workout screenshot and you can read the metrics, append this block EXACTLY at the very end of your response with no text after it:
@@ -2376,7 +2568,7 @@ Only include fields visible in the screenshots. Omit any field you cannot read. 
       <div style={{display:"flex", justifyContent:"space-between", alignItems:"flex-end", marginBottom:18}}>
         <div>
           <h2 className="serif" style={{fontSize:"clamp(26px,6vw,34px)", color:"var(--bone)", lineHeight:1.05}}>AI Coach</h2>
-          <div style={{fontSize:12, color:"var(--paper-dim)", marginTop:4}}>Gemini Flash · Week {currentWeek} of 19</div>
+          <div style={{fontSize:12, color:"var(--paper-dim)", marginTop:4}}>Gemini Flash · Week {currentWeek} of {WEEKS.length}</div>
         </div>
         {messages.length>0 && (
           <button onClick={()=>{ setMessages([]); lsSet("coach_msgs","[]"); }} className="btn btn-ghost" style={{fontSize:11, color:"var(--paper-faint)"}}>
@@ -2579,14 +2771,14 @@ function AICoachCard(){
       const e=new Date(s); e.setDate(s.getDate()+7);
       if(TODAY>=s && TODAY<e) return w.w;
     }
-    return TODAY<WEEK1_START?1:19;
+    return TODAY<WEEK1_START?1:WEEKS.length;
   },[]);
 
   const analyse = async()=>{
     if(!input.trim()) return;
     setLoading(true); setError(null); setResponse(null);
 
-    const prompt = `You are a running coach helping a complete beginner train for the Berlin Half Marathon on October 4, 2026 using the Galloway run/walk interval method. The user is on week ${currentWeek} of 19. Background: occasional cardio 2-3x/month, shin splint risk, cross-trains with spinning, gym, yoga, Bollywood dance. Trains in Berlin with an Apple Watch.
+    const prompt = `You are a running coach helping a second-year runner train for the Berlin Marathon on 26 September 2027 using the Galloway run/walk method. The user is on week ${currentWeek} of ${WEEKS.length}. Background: finished a half marathon in 2:55 in October 2026; history of left posterior tibialis tendinopathy and overuse injuries after big jumps in load; cross-trains with dance, boxing, ice skating and bouldering. Trains in Berlin with a Polar H10 chest strap (max HR 195).
 
 Analyse the health data below and respond in exactly this structure:
 **Assessment** — 2-3 honest sentences about their current state.
@@ -2734,7 +2926,7 @@ function App(){
 
   const totalRuns = useMemo(() => WEEKS.reduce((a,w) =>
     a + w.runs.filter(r => r.i !== "Rest" && !r.i.includes("RACE")).length, 0), []);
-  const doneCount = Object.values(done).filter(Boolean).length;
+  const doneCount = Object.entries(done).filter(([k,v]) => v && k.startsWith(PLAN_ID + "-")).length;
   const pct = Math.round((doneCount/totalRuns) * 100);
 
   /* current week index */
@@ -2744,7 +2936,7 @@ function App(){
       const e = new Date(s); e.setDate(s.getDate()+7);
       if (TODAY >= s && TODAY < e) return w.w;
     }
-    return TODAY < WEEK1_START ? 1 : 19;
+    return TODAY < WEEK1_START ? 1 : WEEKS.length;
   }, []);
 
   /* keep openWeek synced to current week on first mount */
@@ -2759,7 +2951,6 @@ function App(){
         currentWeek={currentWeek}
         saved={saved}
       />
-      <PracticeBanner done={practiceDone} onToggle={togglePractice}/>
       <TabBar tab={tab} setTab={setTab}/>
 
       <main className="container" style={{padding:"0 16px"}}>
@@ -2786,7 +2977,7 @@ function App(){
         <div className="serif-i" style={{fontSize:18, color:"var(--paper-dim)", marginBottom:4}}>
           One run at a time.
         </div>
-        21.0975 km · Berlin · 04.10.2026
+        42.195 km · Berlin · 26.09.2027
       </footer>
     </div>
   );
