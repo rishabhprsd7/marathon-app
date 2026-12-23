@@ -286,7 +286,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 /* ───────── DATES ───────── */
 /* Local midnight, not UTC: new Date("YYYY-MM-DD") is UTC midnight, which in
    Berlin is 01:00, so every Monday used to count as the previous week. */
-const WEEK1_START = new Date(2026, 11, 21);  // Mon 21 Dec 2026 — first run Tue 22 Dec
+const WEEK1_START = new Date(2026, 11, 21);  // Mon 21 Dec 2026 — first run done Wed 23 Dec
 const RACE_DATE   = new Date(2027, 8, 26);   // Sun 26 Sep 2027, Berlin Marathon
 const TODAY       = new Date();
 TODAY.setHours(0,0,0,0);
@@ -371,7 +371,6 @@ const OFF_DAYS = {
 };
 /* Milestones shown as a countdown on the "This week" tab (week, day). */
 const MILESTONES = [
-  {w:1,  d:"Tue", t:"First run",                s:"2 min run / 1 min walk × 7 · proper running shoes"},
   {w:7,  d:"Sun", t:"5K without stopping",      s:"Milestone 1 · the foundation is done"},
   {w:15, d:"Sun", t:"10K without stopping",     s:"Milestone 2 · your first marathon estimate"},
   {w:26, d:"Sun", t:"21.1 km training run",     s:"Half-marathon distance · not a race"},
@@ -391,10 +390,10 @@ function dayPlan(date){
 
 const WEEKS = [
   {w:1,phase:"Foundation",shoe:"New running shoes",deload:false,tuneup:"START",runs:[
-    {d:"Tue",i:"2 min run / 1 min walk",t:"26 min",km:"~2.5km",n:"⏱ 7 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. 🏁 FIRST RUN — in proper running shoes, not the Boston 12s (in September they hurt the LEFT ANKLE, your injured side, inside 5 km). 👃 Nose being checked this week: a blocked nose is fine for easy running — slow down and breathe through the mouth. STOP for chest tightness, wheezing, chest pain or dizziness. Fever = no running at all."},
-    {d:"Wed",i:"Home strength + calf test",t:"40 min",km:"—",n:"🏠 HOME STRENGTH from the Prehab tab, gently — you have not done leg work yet, so leave 2–3 reps in the tank. Then the BASELINE: single-leg calf raises to fatigue, each leg — write both numbers down and send them to Claude."},
-    {d:"Thu",i:"2 min run / 1 min walk",t:"26 min",km:"~2.5km",n:"⏱ 7 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. Christmas Eve — swap days freely, just keep three runs this week if you can."},
-    {d:"Sun",i:"2 min run / 1 min walk",t:"29 min",km:"~3.0km",n:"⏱ 8 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. 24-HOUR RULE: a tendon louder tomorrow morning than today = repeat this week instead of moving on."}
+    {d:"Wed",i:"2 min run / 1 min walk",t:"26 min",km:"~2.5km",n:"⏱ 7 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. ✅ FIRST RUN DONE — Wed 23 Dec (moved from Tuesday), 7 of 7. Run legs 7:14–7:48/km with the heart rate climbing every rep to 150 and peaking at 169: too fast. Details in the Log Book."},
+    {d:"Thu",i:"Home strength + calf test",t:"40 min",km:"—",n:"🏠 HOME STRENGTH from the Prehab tab, gently — you have not done leg work yet, so leave 2–3 reps in the tank. Then the BASELINE: single-leg calf raises to fatigue, each leg — write both numbers down and send them to Claude. First thing in the morning, the 24-hour check on Wednesday's run: left ankle, shins, calves, big toe. Christmas Eve, so do it early."},
+    {d:"Fri",i:"2 min run / 1 min walk",t:"26 min",km:"~2.5km",n:"⏱ 7 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. 🎯 SLOWER THAN WEDNESDAY: run legs around 8:30/km (Wednesday's were 7:14–7:48), heart rate under 145 at the END of every run leg. Put a 145 heart-rate alert on the Run step of your custom workout. Keep the short quick steps — cadence 172–181 on Wednesday was excellent; slow down by shortening the stride. Christmas Day. Keep a rest day between runs this week. 👃 Blocked nose = fine for easy running. STOP for chest tightness, wheezing, chest pain or dizziness. Fever = no running."},
+    {d:"Sun",i:"2 min run / 1 min walk",t:"29 min",km:"~3.0km",n:"⏱ 8 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. Same as Friday with one more rep: run legs around 8:30/km, under 145 at the end of each. 24-HOUR RULE: a tendon louder tomorrow morning than today = repeat this week instead of moving on."}
   ]},
   {w:2,phase:"Foundation",shoe:"Daily trainer",deload:false,runs:[
     {d:"Tue",i:"3 min run / 1 min walk",t:"29 min",km:"~3.0km",n:"⏱ 6 × (3 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure."},
@@ -1199,8 +1198,6 @@ function MorningCheckIn(){
 }
 
 function MyWeekTab(){
-  const dowMap = {Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
-  const todayLabel = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][TODAY.getDay()];
   const today = dayPlan(TODAY);
 
   const typeStyles = {
@@ -1244,16 +1241,13 @@ function MyWeekTab(){
       )}
 
       <div className="mono-cap" style={{color:"var(--paper-faint)", marginBottom:10, paddingLeft:2}}>
-        The rest of the week
+        Coming up
       </div>
 
       <div style={{display:"flex", flexDirection:"column", gap:8}}>
-        {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((dayName,i) => {
-          let diff = dowMap[dayName] - TODAY.getDay();
-          if (diff<0) diff+=7;
+        {/* The next six days in date order. A Mon→Sun list put next Monday above this Thursday. */}
+        {[1,2,3,4,5,6].map((diff,i) => {
           const d = new Date(TODAY); d.setDate(TODAY.getDate()+diff);
-          const isNow = diff===0;
-          if (isNow) return null;
           const s = dayPlan(d);
           const st = typeStyles[s.type] || {ink:"var(--paper)", bar:"var(--line)", tag:""};
           return (
@@ -1443,11 +1437,11 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
         </summary>
         <div style={{marginTop:14, paddingTop:12, borderTop:"1px solid var(--line)", display:"flex", flexDirection:"column", gap:14}}>
           {[
-            {n:"Run/walk → running without stopping", c:"#5EC95A", w:"December–early February, then every run", d:"From 22 December the run segments grow from 2 minutes to 25, with a 1-minute walk between, until you run 5 km without stopping on 7 February. From then on easy runs are continuous; long runs keep a 1-minute walk every 20 minutes (spring) or 40 minutes (summer) to drink and fuel. Walk breaks are never failure — they are how the long runs get fuelled."},
+            {n:"Run/walk → running without stopping", c:"#5EC95A", w:"December–early February, then every run", d:"From 23 December the run segments grow from 2 minutes to 25, with a 1-minute walk between, until you run 5 km without stopping on 7 February. From then on easy runs are continuous; long runs keep a 1-minute walk every 20 minutes (spring) or 40 minutes (summer) to drink and fuel. Walk breaks are never failure — they are how the long runs get fuelled."},
             {n:"Breathing rhythm", c:"#B89AC7", w:"Every run", d:"Your chest pain is diaphragm spasm — a stitch. THREE PREVENTIONS: (1) Nothing to eat for 2–3h before you run. This is the single biggest cause, and it already gave you one stitch back in May. (2) Breathe into your BELLY, not your chest — a hand on your stomach should rise more than one on your ribs. (3) Don't always exhale on the same foot; that loads one side of the diaphragm every stride. Switch which foot you exhale on every few breaths. IN THE MOMENT: slow to a walk, big breath in, then a long forceful exhale through pursed lips. Nose-breathing works for you because it's the same thing — slower, deeper air."},
             {n:"Brisk walk breaks", c:"#FF5A35", w:"Every walk break", d:"⚡ THE CHEAPEST TIME IN THE PLAN. Your walk breaks have been 11:30–13:00/km — that's a stroll. A purposeful walk is 10:00/km: upright, arms driving, like you're late for a train. At 90s/60s over 21.1km, walking 10:00 instead of 11:30 is worth roughly 15 MINUTES off your finish time — for zero extra impact on your shins and zero extra effort from your legs. Nothing else in this plan gives you that much for that little. Time one break on every run: slower than 10:30/km means you're strolling.\n\n🔄 SECOND JOB — EVERY WALK BREAK IS A FORM RESET. Your shins hurt when your posture collapses past 5–6km, not from the distance itself. So use each break: stand tall, drop the shoulders, then start the next run block with quick light feet. On a long run that's 20+ chances to rebuild your form before it degrades. This is the real reason walk breaks protect your shins."},
             {n:"Cadence — NOT footstrike", c:"#F5A028", w:"Every run segment", d:"Cadence = how MANY steps per minute. Footstrike = which PART of the foot lands. They are independent — you can run 175 SPM heel-striking. Only cadence is worth changing. Target ~160 SPM first, then 165–175 over several weeks (your watch's run-average blends in walking, so it reads lower — check the per-interval breakdown for your true running number). ⛔ 175 is a ceiling, not a scoreboard: past ~180 at easy pace you're just taking tiny choppy steps, burning extra energy and tiring your calves for no gain. More is NOT better. The cue is SHORTER STEPS — that alone lands your foot under your hip instead of out in front, cutting the braking force that loads the shin. ⚠️ Do NOT deliberately land on your forefoot/toes. It doesn't reduce injury risk — it just moves load onto the Achilles, calf and metatarsals — and forcing it usually produces toe-reaching (foot pointed down but still landing out in front), which is the worst of both worlds. Land however you naturally land and forget about your feet."},
-            {n:"Strides", c:"#B89AC7", w:"After Tue easy runs (from wk 13)", d:"4–6 × 20s controlled-fast pickups on flat ground, full recovery between. Too short to stress shins; huge payoff for form and leg turnover. Doubles as your best cadence drill — turnover naturally goes quick here."},
+            {n:"Strides", c:"#B89AC7", w:"After Tue easy runs (from wk 9)", d:"4–6 × 20s controlled-fast pickups on flat ground, full recovery between. Too short to stress shins; huge payoff for form and leg turnover. Doubles as your best cadence drill — turnover naturally goes quick here."},
             {n:"Quality sessions", c:"#4DB8F5", w:"Once a week (from wk 9)", d:"The one harder session of the week, always inside an easy run. February–April: STEADY reps (comfortably hard, 3–4 words). May–September: MARATHON-PACE reps (controlled, a short sentence). Cutback weeks have none, and a loud tendon always cancels it."},
             {n:"Fuel on a clock", c:"#FF8060", w:"Long runs (from March)", d:"Every 40–45 minutes from your own flask, building from one gel in March to ~60 g carbs/hour by August. Magdeburg taught it: let the water stations set the schedule and you run dry at 19 km."},
           ].map((m,i) => (
@@ -1473,7 +1467,7 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
           wStart.setDate(wStart.getDate() + (w.w-1)*7);
           const wEnd = new Date(wStart); wEnd.setDate(wStart.getDate()+7);
           const isCurrent = TODAY >= wStart && TODAY < wEnd;
-          const wRuns = w.runs.filter(r => r.i !== "Rest" && !r.i.includes("RACE"));
+          const wRuns = w.runs.filter(r => r.km !== "—" && r.i !== "Rest" && !r.i.includes("RACE"));
           const wDone = wRuns.filter(r => done[planKey(w.w, r.d)]).length;
           const weekKm = w.runs.filter(r => r.km && r.km !== "—")
             .map(r => parseFloat(r.km.replace("~","").replace("km","")) || 0)
@@ -2119,6 +2113,10 @@ const SEED_RUNS_V21 = [
   {date:"2026-10-04", week:19, distance:"21.13", pace:"8:09", hr:165, duration:"2:52:15", cal:0, effort:"Race", sessionName:"🏁 MAGDEBURG HALF MARATHON — FINISHED, 2:55 official", note:"🏅🏅🏅 HALF MARATHON FINISHED. 21.13km, 2:55 OFFICIAL (2:52:15 on the watch). Started running in May. Through exams, heat sickness, a fever, a tibialis tendinopathy diagnosis, a calf strain, forefoot and sesamoid pain, and a back sprain on methocarbamol until the day before. Projected 3:20–3:25; beat it by ~25 minutes.\n\n🔥 HE RACED IT. Avg HR 165 = 85% of max (26 Sep long run: 144 = 74%). 73% of the race at or above 156 bpm, 23% in Z5, peak 194. Training load 509 — nearly double the 280 of the 14km peak. This was close to a threshold effort held for almost three hours.\n\n⚡ RUN LEGS WELL ABOVE TARGET THROUGHOUT: 60/90 opening 167m (+13%) · 45/90 block 139m (+25%) · brief 30/90 87m · back to 45/90 138m · closing 60/90 166m (+12%). Set 1 averaged HR 181 — out hot from the gun. App warm-up leg was 3 minutes at 7:13/km, i.e. jogged rather than the planned 25-min build.\n\n🚶 THE HIDDEN REASON HE WAS FAST: WALK LEGS 139m against 122m on 26 Sep. Brisk walking finally happened — that alone is worth roughly 20 minutes over a half.\n\n⛽ FUEL — CORRECTED 05.10: he took 2 GELS (km 5 and km 15, timed to the water) PLUS HALF a banana, three apple slices, a Red Bull and sweet drinks — roughly 130–150g carbohydrate, ~45–50g/hour. Reasonable, not the whole problem. ⚠️ MID-RACE DIZZINESS / ZONING OUT — he took the Red Bull deliberately for sugar, a sound instinct. Most likely LOW BLOOD SUGAR plus dehydration: 80 min between gels, LONG WAITS FOR WATER at congested stations, and HR at 85% max for hours. Follow-up: did it clear after the Red Bull, any dizziness since? Dizziness at rest, fainting, chest pain or palpitations = medical check; mention to doctor regardless given the earlier chest-pain history. 💧 MARATHON LESSON: CARRY OWN FLUID (soft flask or light vest) so fuelling runs on HIS clock every 40–45 min, not on station positions and queues. The no-bottle rule for this race was for the sprained back only. Likelier causes of being empty at ~19km: (1) THE GAPS — ~80 min from km 5 to km 15 and nothing concentrated over the last 6km; (2) THE INTENSITY — at HR 165 carbohydrate burn is far higher than at 144; (3) THE DISTANCE — everything past 14km was new, so some of it was legs, not fuel. 🎉 THE BIG POSITIVE: the gut handled gels, fruit, sweet drinks and caffeine at race intensity with NO toilet problems — a week after worrying two gels would be too many. That is the foundation for marathon fuelling. Lesson: fuel every 40–45 min on a clock, not on water-station positions, and eat in the last 30–40 min.\n\n📊 Drift only +4 bpm across work-leg peaks, but because it started at the ceiling: there was nowhere higher to go. Recovery drop fell to 6 bpm by the final sets. Splits 7:14 to 8:25, slowing.\n\n✅ NO SHIN PAIN. NO SESAMOID PAIN. Back held.", shins:"No shin or sesamoid pain. GROIN pain from pushing; calves sore (‘nice pain’); cannot walk properly afterwards. Groin needs watching — see recovery note."},
 ];
 
+const SEED_RUNS_V22 = [
+  {date:"2026-12-23", week:1, distance:"3.89", pace:"9:50", hr:130, duration:"38:17", cal:213, effort:"Moderate", sessionName:"First run · 2 min run / 1 min walk × 7 · 7 of 7", note:"🏁 FIRST RUN OF THE MARATHON YEAR — 7 of 7 completed. Wed 23 Dec (moved from Tuesday), 15:21, Berlin, 3°C, flat. First run since Magdeburg on 4 Oct, a month after quitting smoking, with the nose still blocked. The custom workout on the Ultra worked as built: 5-min walk, 7 × (2 min run + 1 min walk), 5-min walk.\n\n⚠️ THE RUN LEGS WERE TOO FAST: 7:14–7:48/km, averaging 7:29/km, and the last one 6:57/km. The heart rate rose with every rep at roughly the same pace — 128 · 133 · 138 · 144 · 146 · 150 · 149 — so the last three run legs averaged above the 145 cap, and it peaked at 169 (87% of max) at the end of the fastest, final rep. The 1-minute walks could not bring it down: the walk legs averaged 127 · 133 · 137 · 143 · 146, level with the run legs before them. Reps 1 and 4 ran the same pace (7:47 and 7:48/km) and rep 4 cost 16 bpm more.\n\n🎯 THE FIX: run legs around 8:30/km or slower, under 145 at the END of each run leg, with a 145 heart-rate alert on the Run step. Walk legs brisk (they were 10:18–12:24/km).\n\n🏅 CADENCE 172–181 ON THE RUN LEGS — excellent. Short quick steps are the tendon-friendly way to run; slow down by shortening the stride, not by slowing the steps.\n\n❓ A 3½-minute pause after the sixth run (workout 38:17, elapsed 41:44); reason not yet known. The seventh rep came straight after it and was the fastest of the day.\n\n📊 Apple's zone chart appears to assume a max of 186 (208 − 0.7 × age) and a resting HR of 66, so its zones sit 5–8 bpm below where his measured max of 195 puts them (corrected: Z2 from 143, Z3 156, Z4 169, Z5 182). The 3.89 km includes 501 m of walking home after the cool-down (the 7:17 'Open' segment); the session itself was 3.39 km, 1.87 km of it running.", shins:"Not reported yet. 24-hour check due Thursday morning: left ankle, shins, calves, big toe."},
+];
+
 /* One-time field patches applied to entries that are ALREADY seeded, keyed by
    date. Needed because SEED_BATCHES dedupes by date, so a later batch can add
    a run but can never enrich one that was seeded earlier. */
@@ -2154,6 +2152,7 @@ const SEED_BATCHES = [
   ["logbook_seeded_v19", SEED_RUNS_V19],
   ["logbook_seeded_v20", SEED_RUNS_V20],
   ["logbook_seeded_v21", SEED_RUNS_V21],
+  ["logbook_seeded_v22", SEED_RUNS_V22],
 ];
 
 function LogBookTab(){
@@ -2366,7 +2365,7 @@ function LogBookTab(){
                 {/* Coach note */}
                 {e.note && (
                   <div className="serif-i" style={{
-                    fontSize:13.5, color:"var(--paper-mute)", lineHeight:1.65,
+                    fontSize:13.5, color:"var(--paper-mute)", lineHeight:1.65, whiteSpace:"pre-wrap",
                     borderTop:"1px solid var(--line)", paddingTop:10, marginBottom:10
                   }}>"{e.note}"</div>
                 )}
@@ -2469,9 +2468,11 @@ function CoachTab(){
 
     const system = `You are a warm, direct running coach for a second-year runner training for the Berlin Marathon, Sunday 26 September 2027 (official limit 6:15). Currently week ${currentWeek}/${WEEKS.length} of a 40-week plan.
 
-History: started running in May 2026 and finished the Magdeburg half marathon on 4 Oct 2026 in 2:55 (run/walk, but raced too hot: average HR 165). 2026 brought a left posterior tibialis tendinopathy, a calf strain, forefoot/sesamoid overload and a back sprain; every overuse problem followed a 40–50% jump in load. Max HR 195 (measured on a Polar H10, since lost); now trains with an Apple Watch Ultra 4 (wrist heart rate). Easy runs stay inside HR 115–140.
+History: started running in May 2026 and finished the Magdeburg half marathon on 4 Oct 2026 in 2:55 (run/walk, but raced too hot: average HR 165). 2026 brought a left posterior tibialis tendinopathy, a calf strain, forefoot/sesamoid overload and a back sprain; every overuse problem followed a 40–50% jump in load. Max HR 195 (measured on a Polar H10, since lost); now trains with an Apple Watch Ultra 4 (wrist heart rate; the watch's own zones assume a max of about 186, so judge intensity against 195).
 
-Plan (week 1 = Mon 21 Dec 2026, first run Tue 22 Dec; a nasal breathing problem is being checked by a doctor that week — a blocked nose is fine for easy running, chest symptoms are not): run/walk build from 2-minute run segments to running 5 km without stopping (7 Feb), then continuous easy running; 10 km without stopping on 4 Apr gives the first marathon estimate (10K time × ~4.8); a 21.1 km training run on 20 Jun (no spring race); 3 runs a week rising to 5; peak 60–65 km a week in August only if the end-of-June checkpoint (4 Jul) is passed; every 4th week lighter; no build week more than ~10% above the last; long run capped at 32 km (5 Sep) or 4 hours; long runs keep a 1-min walk every 20–40 min to drink and fuel; one quality session a week (steady reps Feb–Apr, marathon-pace reps from May); fuel every 40 minutes from his own flask building to ~60 g carbs/hour. Lost weeks lower the peak; they never speed up the build. Easy runs: slow enough to talk, HR under ~145. Cross-trains with dance, boxing, ice skating and bouldering: they count as leg load, and skating/bouldering stop from August. Strength: bodyweight at home for the first four weeks, gym from mid-January. Quit smoking mid-November 2026. Any chest tightness, chest pain or dizziness: stop and refer to a doctor.
+Plan (week 1 = Mon 21 Dec 2026; a nasal breathing problem is being checked by a doctor that week — a blocked nose is fine for easy running, chest symptoms are not): run/walk build from 2-minute run segments to running 5 km without stopping (7 Feb), then continuous easy running; 10 km without stopping on 4 Apr gives the first marathon estimate (10K time × ~4.8); a 21.1 km training run on 20 Jun (no spring race); 3 runs a week rising to 5; peak 60–65 km a week in August only if the end-of-June checkpoint (4 Jul) is passed; every 4th week lighter; no build week more than ~10% above the last; long run capped at 32 km (5 Sep) or 4 hours; long runs keep a 1-min walk every 20–40 min to drink and fuel; one quality session a week (steady reps Feb–Apr, marathon-pace reps from May); fuel every 40 minutes from his own flask building to ~60 g carbs/hour. Lost weeks lower the peak; they never speed up the build. Easy runs: slow enough to talk, HR under ~145. Cross-trains with dance, boxing, ice skating and bouldering: they count as leg load, and skating/bouldering stop from August. Strength: bodyweight at home for the first four weeks, gym from mid-January. Quit smoking mid-November 2026. Any chest tightness, chest pain or dizziness: stop and refer to a doctor.
+
+First run, Wed 23 Dec 2026 (moved from Tuesday): 7 × (2 min run + 1 min walk), all completed, 3°C. Run legs 7:14–7:48/km, too fast: heart rate rose every rep from 128 to 150 at roughly the same pace and peaked at 169 at the end of a 6:57/km final rep, and the 1-minute walks did not bring it down. Cadence 172–181 on the run legs (excellent). A 3½-minute pause after rep 6, reason unknown. Fix: run legs around 8:30/km or slower, under 145 at the end of each; week 1 runs are Wed, Fri and Sun so there is never a run on consecutive days.
 
 Priorities, in order: reach the start line healthy, finish, then improve the time.
 
@@ -2775,7 +2776,7 @@ function AICoachCard(){
     if(!input.trim()) return;
     setLoading(true); setError(null); setResponse(null);
 
-    const prompt = `You are a running coach helping a second-year runner train for the Berlin Marathon on 26 September 2027 using the Galloway run/walk method. The user is on week ${currentWeek} of ${WEEKS.length}. Background: finished a half marathon in 2:55 in October 2026; history of left posterior tibialis tendinopathy and overuse injuries after big jumps in load; cross-trains with dance, boxing, ice skating and bouldering. Trains in Berlin with an Apple Watch Ultra 4 (wrist heart rate; max HR 195).
+    const prompt = `You are a running coach helping a second-year runner train for the Berlin Marathon on 26 September 2027, starting with run/walk and building to running without stopping (5 km by 7 February 2027). The user is on week ${currentWeek} of ${WEEKS.length}. Background: finished a half marathon in 2:55 in October 2026; history of left posterior tibialis tendinopathy and overuse injuries after big jumps in load; cross-trains with dance, boxing, ice skating and bouldering. Trains in Berlin with an Apple Watch Ultra 4 (wrist heart rate; max HR 195; easy runs under ~145).
 
 Analyse the health data below and respond in exactly this structure:
 **Assessment** — 2-3 honest sentences about their current state.
