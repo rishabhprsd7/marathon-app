@@ -388,27 +388,39 @@ const MILESTONES = [
   {w:37, d:"Sun", t:"Longest run · 32 km",      s:"Or 4 hours · full dress rehearsal"},
   {w:40, d:"Sun", t:"Berlin Marathon",          s:"42.195 km · limit 6:15"},
 ];
-/* Running pause: a banner on the "This week" tab and its own check-in verdict between
-   two dates (inclusive). Re-date or delete it when the plan changes. */
+/* Running pause. While `to` is null it holds until it is lifted: the "This week" tab shows the
+   pause routine instead of any planned run, and the milestone and plan tabs say the dates will
+   move. To lift it, set `to` and re-date WEEKS for the weeks lost. */
 const PAUSE = {
-  from: new Date(2026, 11, 30), to: new Date(2027, 0, 4),   // Wed 30 Dec – Mon 4 Jan
-  title: "Running paused · left ankle and shin",
+  from: new Date(2026, 11, 30), to: null,   // from Wed 30 Dec 2026
+  title: "Running paused · left shin and right lower calf",
   lines: [
-    ["Instead", "easy bike on Thursday and Saturday, 30–45 min at heart rate 120–140, foot flat on the pedal. No dance, boxing, skating or bouldering. For strength, use the calf-safe session in the Prehab tab."],
-    ["Every day", "isometric inversion holds, 5 × 30–45 s (Prehab tab). No other calf raises for now."],
-    ["Run on Sunday only if", "the morning number is 0–1 on Saturday and Sunday, walking and 10 slow calf raises on the left leg don't hurt, and you have new shoes. Never the Bostons."],
-    ["See the orthopaedist", "if it isn't clearly better by Monday 4 January. Before any run if one spot on the bone hurts when pressed, it hurts at rest or at night, it is swollen, or you limp."],
+    ["No running", "until an orthopaedist has looked at the sore point on your left shin. A single sore point can be the bone. That includes the running analysis: move it until you can run without pain."],
+    ["Monday 4 January", "call the orthopaedist, even if it feels better. Ask if it's the bone or the tendon, and if an MRI makes sense, because an X-ray can miss an early stress injury. Ask about insoles and physiotherapy too."],
+    ["Instead", "easy bike, 30–45 min at heart rate 120–140, foot flat on the pedal, only if neither leg hurts, and the calf-safe strength session in the Prehab tab."],
+    ["Leave out", "dance, boxing, skating, bouldering, calf raises, calf stretching, and any massage on the sore point."],
+    ["Don't wait for Monday", "if the shin hurts at rest or at night, walking starts to hurt, or the right calf gets swollen, warm or red: call 116117. With breathlessness or chest pain: 112."],
   ],
+  days: {
+    Mon:{type:"gym",   label:"Strength · calf-safe",   detail:"The calf-safe session in the Prehab tab. No calf raises."},
+    Tue:{type:"cross", label:"Easy bike · no running", detail:"30–45 min at heart rate 120–140, only if neither leg hurts."},
+    Wed:{type:"rest",  label:"Rest",                   detail:"No dance or boxing while running is paused."},
+    Thu:{type:"cross", label:"Easy bike · no running", detail:"30–45 min at heart rate 120–140, only if neither leg hurts."},
+    Fri:{type:"gym",   label:"Strength · calf-safe",   detail:"The calf-safe session in the Prehab tab. No calf raises."},
+    Sat:{type:"cross", label:"Easy bike · no running", detail:"30–45 min at heart rate 120–140, only if neither leg hurts."},
+    Sun:{type:"rest",  label:"Rest",                   detail:"No dance or boxing while running is paused."},
+  },
 };
-const isPaused = () => TODAY >= PAUSE.from && TODAY <= PAUSE.to;
+const isPaused = (date = TODAY) => date >= PAUSE.from && (!PAUSE.to || date <= PAUSE.to);
 
 function dayPlan(date){
   const name = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(date).getDay()];
   const w = weekOfDate(date);
   const run = w ? WEEKS[w-1].runs.find(r => r.d === name) : null;
+  if (isPaused(date) && (!run || run.km !== "—")) return {day:name, ...PAUSE.days[name]};
   if (!run) return {day:name, ...OFF_DAYS[name]};
   const km = run.km && run.km !== "—" ? run.km.replace("~","") + " · " : "";
-  const type = run.i === "Rest" ? "rest" : /bike/i.test(run.i) ? "cross" : run.km === "—" ? "gym"
+  const type = run.i === "Rest" ? "rest" : /orthopaedist/i.test(run.i) ? "doc" : /bike/i.test(run.i) ? "cross" : run.km === "—" ? "gym"
     : (run.i.includes("RACE") || (name === "Sun" && parseFloat(run.km.replace("~","")) >= 5)) ? "longrun" : "run";
   return {day:name, type, label:run.i, detail:`${km}${run.t} · week ${w} · ${WEEKS[w-1].phase}`};
 }
@@ -422,15 +434,16 @@ const WEEKS = [
   {w:2,phase:"Foundation",shoe:"New running shoes",deload:false,tuneup:"PAUSED",runs:[
     {d:"Tue",i:"2 min run / 1 min walk",t:"29 min",km:"~3.0km",n:"⏱ 8 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. ✅ DONE — Tue 29 Dec, 8 of 8 (moved from Sunday 27 Dec). Run legs 7:25–8:20/km, faster than the 9:10 asked for, so every one ended above 145. From the third to the seventh the heart rate stayed level at about 155–159, then a fast last one took it to 166. ⚠️ The left ankle and shin started hurting the same day, so running is paused. Details in the Log Book."},
     {d:"Wed",i:"Rest",t:"no dance or boxing",km:"—",n:"Dance and boxing load the same tendons as running. Isometric inversion holds, 5 × 30–45 s, and hot/cold on the lower legs (Prehab tab)."},
-    {d:"Thu",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Above 3/10 in the ankle or shin, stop. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab): both orthopaedists prescribed them, and they are fine on sore days."},
+    {d:"Thu",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Stop if either leg hurts. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab), if they don't hurt: both orthopaedists prescribed them."},
     {d:"Fri",i:"Rest",t:"New Year's Day",km:"—",n:"Morning check-in and the isometric inversion holds. Nothing else for the leg."},
-    {d:"Sat",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Above 3/10 in the ankle or shin, stop. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab): both orthopaedists prescribed them, and they are fine on sore days. 👟 Shops are open today: get the new running shoes if you don't have them yet."},
-    {d:"Sun",i:"2 min run / 1 min walk",t:"20 min",km:"~2.0km",n:"⏱ 5 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. 🦶 SHORT TEST RUN, only if ALL of this is true: the morning number was 0–1 on Saturday and today, walking doesn't hurt, 10 slow calf raises on the left leg don't hurt, and you have new shoes. START AT 9:00/KM OR SLOWER. Above 3/10 in the ankle or shin, stop. ❌ NOT ALL TRUE? Easy bike instead, and call the orthopaedist on Monday if it isn't clearly better. 👃 Blocked nose = fine. STOP for chest tightness, wheezing, chest pain or dizziness. Fever = no running."}
+    {d:"Sat",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Stop if either leg hurts. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab), if they don't hurt: both orthopaedists prescribed them."},
+    {d:"Sun",i:"Rest",t:"no running yet",km:"—",n:"No test run: the sore point on the left shin gets checked first. Morning check-in, and the isometric inversion holds if they don't hurt."}
   ]},
-  {w:3,phase:"Foundation",shoe:"New running shoes",deload:false,runs:[
-    {d:"Tue",i:"2 min run / 1 min walk",t:"29 min",km:"~3.0km",n:"⏱ 8 × (2 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. ↩️ BACK TO NORMAL LENGTH, only if Sunday's short run went well and nothing hurts more since. Didn't run on Sunday? Do Sunday's 5 × (2 min run + 1 min walk) first, under the same conditions. START EVERY RUN AT 9:00/KM OR SLOWER: check the pace on the watch after about 30 seconds, because your heart rate takes over a minute to catch up. Aim to end each run at about 145. No fast finish. 👃 Blocked nose = fine. STOP for chest tightness, wheezing, chest pain or dizziness. Fever = no running."},
-    {d:"Thu",i:"3 min run / 1 min walk",t:"29 min",km:"~3.0km",n:"⏱ 6 × (3 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure. 🎯 FIRST 3-MINUTE RUNS, only if nothing hurts more than on Tuesday; otherwise run Tuesday's 8 × (2 min run + 1 min walk) again. START EVERY RUN AT 9:00/KM OR SLOWER: check the pace on the watch after about 30 seconds, because your heart rate takes over a minute to catch up. Aim to end each run at about 145. No fast finish. OVER 150 AT THE END OF TWO RUNS IN A ROW = do the rest as 2-minute runs."},
-    {d:"Sun",i:"3 min run / 1 min walk",t:"33 min",km:"~3.5km",n:"⏱ 7 × (3 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure."}
+  {w:3,phase:"Foundation",shoe:"New running shoes",deload:false,tuneup:"PAUSED",runs:[
+    {d:"Mon",i:"Call the orthopaedist",t:"in the morning",km:"—",n:"📞 Call even if it feels better, and ask for the walk-in hours (offene Sprechstunde) so you don't wait weeks. SAY: since 29 Dec, after three runs, one sore point on the left shin and pain low in the right calf; posterior tibialis tendinopathy last summer. ASK: is it the bone or the tendon? Does an MRI make sense? Insoles and physiotherapy on prescription? When may I run again?"},
+    {d:"Tue",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Stop if either leg hurts. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab), if they don't hurt: both orthopaedists prescribed them."},
+    {d:"Thu",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Stop if either leg hurts. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab), if they don't hurt: both orthopaedists prescribed them."},
+    {d:"Sat",i:"Easy bike · no running",t:"30–45 min",km:"—",n:"🚲 INSTEAD OF THE RUN: 30–45 min easy at heart rate 120–140, foot flat on the pedal, toes not pointed. Stop if either leg hurts. No bike? Rest. Then the isometric inversion holds, 5 × 30–45 s (Prehab tab), if they don't hurt: both orthopaedists prescribed them."}
   ]},
   {w:4,phase:"Foundation",shoe:"Daily trainer",deload:false,runs:[
     {d:"Tue",i:"5 min run / 1 min walk",t:"35 min",km:"~3.5km",n:"⏱ 5 × (5 min run + 1 min walk) after a 5-min walk warm-up. Run legs SLOW — slower than feels natural, slow enough to talk. Walk legs brisk. If your heart rate climbs past ~145, slow the run down; the walk is part of the plan, never failure."},
@@ -1053,8 +1066,8 @@ function checkinVerdict(log){
   if (today.shin > 5) return {tone:"var(--rust)", head:"Don't run today",
     body:"Above 5/10 is past the limit both orthopedists set. Rehab and rest only."};
   if (isPaused()) return today.shin <= 1
-    ? {tone:"var(--sage)", head:"Calm this morning", body:"Shins "+today.shin+"/10. Running is still paused: two mornings in a row at 0–1 and Sunday's short run is on."}
-    : {tone:"var(--amber)", head:"Not ready to run", body:"Shins "+today.shin+"/10. Easy bike if it doesn't hurt, or rest."};
+    ? {tone:"var(--sage)", head:"Calm this morning", body:"Shins "+today.shin+"/10. Running stays paused until the orthopaedist has looked at your left shin."}
+    : {tone:"var(--amber)", head:"Not ready to run", body:"Shins "+today.shin+"/10. Easy bike if neither leg hurts, or rest."};
   if (streak === 2) return {tone:"var(--amber)", head:"Cut the next run by a third",
     body:"Two mornings at 4/10 or worse. Reduce the next session and see if it settles."};
   if (prev && today.shin > prev.shin && today.shin >= 3) return {tone:"var(--amber)", head:"Yesterday was too much",
@@ -1236,6 +1249,7 @@ function MyWeekTab(){
     optional:{ink:"#A0B380",       bar:"#A0B380",       tag:"OPTIONAL"},
     gym:     {ink:"#B89A6C",       bar:"#B89A6C",       tag:"GYM"},
     rest:    {ink:"#A0B380",       bar:"#A0B380",       tag:"REST"},
+    doc:     {ink:"#FF8060",       bar:"#FF8060",       tag:"DOCTOR"},
   };
 
   return (
@@ -1331,20 +1345,20 @@ function MyWeekTab(){
           <div className="card grain grain-dark" style={{marginTop:18, padding:"14px 18px 14px", borderColor:"rgba(255,128,96,0.32)"}}>
             <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", gap:12}}>
               <div style={{minWidth:0}}>
-                <div className="mono-cap" style={{color:"#FF8060"}}>Next milestone · {label}</div>
+                <div className="mono-cap" style={{color:"#FF8060"}}>Next milestone · {isPaused() ? "date will move" : label}</div>
                 <div style={{fontSize:17, color:"var(--paper)", marginTop:6, fontWeight:600, letterSpacing:"-0.01em"}}>
-                  {next.t} · {fmtLong(next.date)}
+                  {next.t}{!isPaused() && ` · ${fmtLong(next.date)}`}
                 </div>
                 <div style={{fontSize:11.5, color:"var(--paper-dim)", marginTop:3, fontFamily:"'Space Grotesk', sans-serif"}}>
-                  {next.s}
+                  {isPaused() ? "New date once you can run again" : next.s}
                 </div>
               </div>
-              <div style={{textAlign:"right", flexShrink:0}}>
+              {!isPaused() && <div style={{textAlign:"right", flexShrink:0}}>
                 <div className="data-num-tight" style={{fontSize:34, color:"#FF8060", lineHeight:1, textShadow:"0 0 20px rgba(255,128,96,0.3)"}}>
                   {days === 0 ? "🏁" : days}
                 </div>
                 {days > 0 && <div className="mono-cap" style={{color:"var(--paper-faint)", marginTop:3}}>{days === 1 ? "day" : "days"}</div>}
-              </div>
+              </div>}
             </div>
           </div>
         );
@@ -1409,7 +1423,7 @@ function MyWeekTab(){
             {t:"The volume did this, not the shoe", a:"👟 SHOE TRACKER, 23 Sep: 224.61 km of a 500 km life, in use since 28 May, 69 ACTIVITIES AT AN AVERAGE PACE OF 17:34/km — so most of those activities are WALKS, not runs. The run log says 129km of actual running, leaving ~95km walked. Walking loads a midsole at roughly a third the rate of running (about 1.2× bodyweight per step against 3–4×), so RUNNING-EQUIVALENT WEAR IS AROUND 160km, NOT 224. That is early-to-mid life for this shoe.\n\n⚠️ CORRECTION: an earlier version of this rule blamed flat foam. At 160km running-equivalent that was too strong. THE SHOE IS NOT THE VILLAIN — THE VOLUME IS. Monthly running: May 8.3 · Jun 12.3 · Jul 15.7 · Aug 39.1 · SEP 53.4. His feet are doing 3.4× July, and 22 Sep was 85 minutes, the longest they have ever been loaded. Diffuse forefoot ache is the expected consequence of that on ANY shoe.\n\n⛔ SO: DO NOT BUY NEW SHOES BEFORE 4 OCT. RACE IN WHAT YOU KNOW — these Duramos hold 129km of his running and his feet have adapted to them. A fresh pair is a marginal cushioning gain for a real if small unknown, introduced 11 days out for a benefit that no longer looks necessary. Replace AFTER the race, with weeks to transition. A spare in the cupboard is fine; it does not go on his feet before race day.\n\n✅ WHAT ACTUALLY HELPS: LOOSEN THE FOREFOOT LACES (top two eyelets snug, front of the foot free — feet swell a lot over 85 minutes and this is free) · two or three days off, which is what forefoot overload needs · CUSHIONED TRAINERS FOR VACATION WALKING, not sandals: a day of sightseeing on hard soles sets this back further than a run would.", c:"var(--sage)"},
             {t:"‘It adjusts after a few km’ — read it both ways", a:"🦶 MILDLY REASSURING: soft tissue warms up and settles, whereas bone stress injuries generally worsen the longer you load them. So the warming-up pattern argues tendon and fascia rather than bone.\n\n⚠️ BUT TWO THINGS FOLLOW. (1) IT IS MASKING, NOT HEALING — he runs most of each session on a foot that hurt at the start, which is why it keeps coming back. (2) EXPECT IT ON RACE DAY: the first 2–3km will be uncomfortable and then settle. Know it in advance so there is no panic at km 2 — and above all DO NOT CHANGE THE GAIT because of it. Altering stride to dodge early discomfort is how the left calf became the right calf became both ankles.", c:"var(--amber)"},
             {t:"Dorsal midfoot pain outranks everything", a:"🦴 23 Sep: pressure and two very tender points on the TOP of the left midfoot — navicular and medial cuneiform. Two things live there: the POSTERIOR TIBIALIS INSERTION (his diagnosis) and the NAVICULAR, the highest-risk stress fracture site in the foot. The second is why this outranks every other niggle in this app.\n\n🔍 FIVE SELF-TESTS, NO HOPPING. (1) TENDON OR BONE — press the spot and wiggle the toes: sliding under the finger = tendon, hard and still = bone. (2) FOCAL OR SPREAD — a bone stress injury gives a sharp ‘that is it’ area under 2cm; soft tissue aches broadly. (3) PAIN AT REST — soft tissue quiets when you are off it, bone stress aches sitting and in bed. (4) MORNING VS EVENING — tendinopathy is worst on the first steps and warms up; bone stress is the reverse, fine at first and worse the longer you are on it. (5) COMPARE BOTH FEET for swelling on top.\n\n⚠️ IF IT IS STILL THERE AFTER THREE DAYS OF NO RUNNING, GET IT IMAGED — AND ASK FOR MRI. EARLY NAVICULAR STRESS INJURIES ARE INVISIBLE ON PLAIN X-RAY. A clear X-ray does NOT rule it out, and being reassured by one is the single most common way this injury gets missed.\n\n🛑 NO MASSAGE GUN on a tender dorsal point, ever. Thin tissue over bone — percussion there hurts everyone, so it tells you nothing, and it harms whichever structure is actually irritated.", c:"var(--rust)"},
-            {t:"A limp spreads an injury to both legs", a:"⚕️ WATCHED IT HAPPEN, 19–22 Sep. The left calf was the injured side through 8km of hills; three days later the LEFT is fine and the RIGHT lower calf hurts, with both ankles mildly sore. Nothing new was injured — he unconsciously protected the left, and the right leg paid for it.\n\n🎯 THE FIX IS NOT TO PROTECT ANYTHING. If you are running slowly enough, you do not favour a side. SO: IF YOU CATCH YOURSELF FAVOURING A LEG, YOU ARE GOING TOO FAST — slow down rather than adjusting your gait. Never run through a limp; a limp is the mechanism by which a one-leg problem becomes a two-leg problem.\n\n🔍 TRIAGE, so the two are not confused. MILD, DIFFUSE, BILATERAL, STABLE = accumulated load, normal while volume is climbing, run on it. SHARP, LOCALISED, WORSENING, ONE-SIDED = injury, stop. The first does not become the second on its own — but running fast enough to limp is how it gets there.", c:"var(--amber)"},
+            {t:"A limp spreads an injury to both legs", a:"⚕️ WATCHED IT HAPPEN, 19–22 Sep. The left calf was the injured side through 8km of hills; three days later the LEFT is fine and the RIGHT lower calf hurts, with both ankles mildly sore. Nothing new was injured — he unconsciously protected the left, and the right leg paid for it.\n\n🎯 THE FIX IS NOT TO PROTECT ANYTHING. If you are running slowly enough, you do not favour a side. SO: IF YOU CATCH YOURSELF FAVOURING A LEG, YOU ARE GOING TOO FAST — slow down rather than adjusting your gait. Never run through a limp; a limp is the mechanism by which a one-leg problem becomes a two-leg problem.\n\n🔍 TRIAGE, so the two are not confused. MILD, DIFFUSE, BILATERAL, STABLE = accumulated load, normal while volume is climbing, run on it. SHARP, LOCALISED, WORSENING, ONE-SIDED = injury, stop. The first does not become the second on its own — but running fast enough to limp is how it gets there.\n\n📅 30.12.26: AGAIN. The left ankle and shin first, the right lower calf a day later, after the fastest run since the restart.", c:"var(--amber)"},
             {t:"Lower-calf pain: which SIDE decides everything", a:"⚕️ 19.09.26, three days after the B2Run: the whole-calf soreness faded and left ONE SPOT in the lower left calf, plus pain going up on the toes. That pattern is the race DOMS clearing and revealing what was underneath — so the location now carries real diagnostic weight.\n\n👉 INNER SIDE (facing the other leg) = POSTERIOR TIBIALIS, the diagnosed injury. Localised lower-medial pain PLUS pain on a heel raise is the textbook presentation, and pain on a single-leg heel raise is the standard clinical test for it. 👉 OUTER SIDE = peroneals, a different and much less significant problem.\n\n🏃 THIS DOES NOT AUTOMATICALLY STOP A RUN. Tendinopathy is one of the few things that WANTS load — the test is not 'no pain' but THE 24-HOUR RULE: up to about 3–4/10 during the run, settling within a day, is acceptable and even useful. Climbing during the run, or still there the next morning, means it was too much.\n\n⚡ HOW TO RUN ON IT: land midfoot, short quick steps, DO NOT PUSH OFF THE TOES — toe-off is the exact movement that hurts. Shuffle rather than stride. Flat ground only, no hills or stairs. Brisk FLAT-FOOTED walk breaks, not a toe-push.", c:"var(--rust)"},
             {t:"Max HR is 195 — easy means under ~145", a:"⚙️ MAX HR 195 IS REAL: recorded on the Polar H10 chest strap at the B2Run finish, Sep 2026. THE APPLE WATCH ASSUMES ABOUT 186 (its formula: 208 − 0.7 × age), so its zone chart sits 5–8 bpm low. Ignore the watch's zones and go by the number.\n\n🎯 EASY = UNDER ~145 at the end of every run leg, and later through every continuous run: slow enough to talk in full sentences. That is about 74% of max. Season 1 used 140; the marathon year uses ~145, still easy.\n\n📈 HEART RATE SWINGS 5–10 BPM FROM DAY TO DAY with sleep, food, heat or a cold coming on. So the right pace is whatever keeps you under ~145 that day — never a fixed number. On short runs it also lags by more than a minute: START at 9:00/km or slower, then use the heart rate to check.\n\n📊 Steady and marathon-pace sessions go by effort and pace, not by this cap. Race-day targets come from the April 10K and the summer long runs.", c:"var(--sage)"},
             {t:"Speed moves the damage to your calves", a:"⚕️ THE B2RUN LESSON, 16 Sep. You ran 166m per run leg instead of 148m — about 6:00/km against a 6:45 target — and the next day it was CALVES AND ANKLES that hurt, not shins. That is not random. Running faster shifts you toward the forefoot and loads the calf-Achilles complex hard, while slower running loads the shin and tibialis more. Speed did not spread the load, it MOVED it onto tissue you have never trained.\n\nSo you now have two separate injuries to respect, and the calf is the acute one: pain to LIGHT TOUCH is not ordinary soreness — ordinary soreness hurts on contraction and deep pressure, not on a fingertip. Treat it as a mild strain until proven otherwise.\n\nTHE RULE: pace discipline is not about the clock, it is about WHICH TISSUE takes the load. 148m per run leg keeps you on the tissue you have spent five months conditioning.", c:"var(--rust)"},
@@ -1466,7 +1480,15 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
 
   return (
     <div className="fade-in" style={{padding:"22px 0 8px"}}>
-      <SectionHead title="The plan" sub="Run without stopping by mid-February · 40 weeks · peak 60–65 km in August"/>
+      <SectionHead title="The plan" sub={(isPaused() ? "" : "Run without stopping by mid-February · ") + "40 weeks · peak 60–65 km in August"}/>
+      {isPaused() && (
+        <div className="card grain grain-dark" style={{padding:"14px 16px", marginBottom:14, borderColor:"rgba(255,90,53,0.45)"}}>
+          <div className="mono-cap" style={{color:"var(--rust)"}}>{PAUSE.title}</div>
+          <div style={{fontSize:13, color:"var(--paper-mute)", lineHeight:1.5, marginTop:7}}>
+            Don't start the runs below yet. Their dates move once you're cleared to run. Until then, follow the Week tab.
+          </div>
+        </div>
+      )}
       <PhaseLegend/>
 
       {/* Methods explainer */}
@@ -1556,7 +1578,7 @@ function RunPlanTab({openWeek, setOpenWeek, done, toggleDone, runNotes, editingN
                     fontSize:11.5, color:"var(--paper-dim)", marginTop:3,
                     fontVariantNumeric:"tabular-nums"
                   }}>
-                    <span style={{color:pc}}>●</span> &nbsp;{wDone}/{wRuns.length} runs · {weekKm} km · {w.shoe}
+                    <span style={{color:pc}}>●</span> &nbsp;{wRuns.length ? `${wDone}/${wRuns.length} runs · ${weekKm} km` : "no runs"} · {w.shoe}
                   </div>
                   {ran > 0 && (
                     <div style={{
@@ -1615,6 +1637,7 @@ function RunRow({run, w, isDone, toggle, note, isEditing, onEdit, onCancel, onSa
 
   let statusTag = null;
   if (isRace) statusTag = <span className="chip chip-rust">RACE</span>;
+  else if (km && !isDone && isPaused(rd) && rd <= TODAY) statusTag = <span className="chip" style={{color:"#E89484"}}>PAUSED</span>;
   else if (todayRun && !isDone) statusTag = <span className="chip chip-amber">TODAY</span>;
   else if (isDone) statusTag = <span className="chip chip-sage">DONE</span>;
   else if (pastRun && !isRest) statusTag = <span className="chip" style={{color:"#E89484"}}>MISSED?</span>;
@@ -2166,7 +2189,7 @@ const SEED_RUNS_V23 = [
 ];
 
 const SEED_RUNS_V24 = [
-  {date:"2026-12-29", week:2, distance:"3.49", pace:"9:50", hr:134, duration:"34:22", cal:199, effort:"Moderate", sessionName:"Run 3 · 2 min run / 1 min walk × 8 · 8 of 8", note:"✅ RUN 3 — 8 of 8. Tue 29 Dec, 20:37, Berlin, 6°C, 81% humidity, no pauses: the session missed on Sunday. Full 5-minute warm-up and cool-down this time, and no gaps in the heart-rate graph.\n\n⚠️ FASTER THAN PLANNED: run legs 7:25–8:20/km, averaging 7:54/km against the 9:10 asked for (Wednesday 7:29, Friday 9:03). The first two (7:31 and 7:25) and the last (7:30) were the fastest.\n\n📈 HEART RATE AT THE END OF EACH RUN LEG, read off the graph: about 151 · 147 · 156 · 155 · 159 · 157 · 157 · 166. All above the 145 target, but level from the third to the seventh, once the pace came down to about 8:20/km. On Wednesday it climbed almost all the way: 139 · 149 · 151 · 155 · 158 · 159 · 168.\n\n🎯 THE LESSON: heart rate takes more than a minute to catch up, so on short run legs it warns too late. Start every run leg at 9:00/km or slower on the watch, then check that it ends at about 145. No fast finish.\n\n👍 CADENCE 173–175 on the run legs, still right. The run legs covered 2.03 km of the 3.49 km. The cool-down includes about a minute of running (the last bump in the graph).\n\n📝 CORRECTION TO FRIDAY: reps 3 and 4 ended at about 145, not 140. Friday's figure was an estimate by eye; all three graphs have now been measured the same way.", shins:"⚠️ LEFT ANKLE AND SHIN started hurting the same day, the side injured in 2026. Running paused from 30 Dec; earliest short run Sun 3 Jan, in new shoes. Which shoes this run was in: not reported yet."},
+  {date:"2026-12-29", week:2, distance:"3.49", pace:"9:50", hr:134, duration:"34:22", cal:199, effort:"Moderate", sessionName:"Run 3 · 2 min run / 1 min walk × 8 · 8 of 8", note:"✅ RUN 3 — 8 of 8. Tue 29 Dec, 20:37, Berlin, 6°C, 81% humidity, no pauses: the session missed on Sunday. Full 5-minute warm-up and cool-down this time, and no gaps in the heart-rate graph.\n\n⚠️ FASTER THAN PLANNED: run legs 7:25–8:20/km, averaging 7:54/km against the 9:10 asked for (Wednesday 7:29, Friday 9:03). The first two (7:31 and 7:25) and the last (7:30) were the fastest.\n\n📈 HEART RATE AT THE END OF EACH RUN LEG, read off the graph: about 151 · 147 · 156 · 155 · 159 · 157 · 157 · 166. All above the 145 target, but level from the third to the seventh, once the pace came down to about 8:20/km. On Wednesday it climbed almost all the way: 139 · 149 · 151 · 155 · 158 · 159 · 168.\n\n🎯 THE LESSON: heart rate takes more than a minute to catch up, so on short run legs it warns too late. Start every run leg at 9:00/km or slower on the watch, then check that it ends at about 145. No fast finish.\n\n👍 CADENCE 173–175 on the run legs, still right. The run legs covered 2.03 km of the 3.49 km. The cool-down includes about a minute of running (the last bump in the graph).\n\n📝 CORRECTION TO FRIDAY: reps 3 and 4 ended at about 145, not 140. Friday's figure was an estimate by eye; all three graphs have now been measured the same way.", shins:"⚠️ In the Boston 12s. The LEFT ANKLE AND SHIN started hurting the same day. One day later the ankle was quiet and walking didn't hurt, but there is ONE SORE POINT ON THE LEFT SHIN, and pain low in the RIGHT CALF, where the muscle turns into the Achilles tendon: the same right-side spot as on 22 Sep, after protecting the left. Running paused until the orthopaedist has looked at it."},
 ];
 
 /* One-time field patches applied to entries that are ALREADY seeded, keyed by
@@ -2196,6 +2219,10 @@ const SEED_PATCHES = [
   ["logbook_patch_v5", {
     /* 30.12.26: the ankle and shin report for run 3, only over the placeholder text. */
     "2026-12-29": e => (e.shins || "").startsWith("Not reported yet: which shoes") ? { shins: SEED_RUNS_V24[0].shins } : null,
+  }],
+  ["logbook_patch_v6", {
+    /* 30.12.26, evening: shoes and the two sore spots for run 3, only over Claude's v5 text. */
+    "2026-12-29": e => (e.shins || "").includes("earliest short run Sun 3 Jan") ? { shins: SEED_RUNS_V24[0].shins } : null,
   }],
 ];
 
@@ -2554,7 +2581,7 @@ First run, Wed 23 Dec 2026 (moved from Tuesday): 7 × (2 min run + 1 min walk), 
 
 Second run, Fri 25 Dec (Christmas Day evening, 6°C): 7 of 7, run legs 8:56–9:48/km (average 9:03) at cadence 170–176, so he slowed down by shortening his stride as asked. Run-leg heart rate 135, 142, 133, 133, 141, 147, 143 (rep 2 unreliable: the watch lost his pulse for two minutes). Reps 3–4 at about 9:10/km ended around 145; one fast rep at 8:00/km (rep 5) pushed every run leg after it to 150–159. His heart rate ran higher than Wednesday's for the same effort, so set the pace by heart rate each day. Warm-up cut to 2:51. A walk-leg average matching the run before it is normal heart-rate lag; what matters is whether it climbs from rep to rep. The run planned for Sun 27 Dec was missed and moved to Tue 29 Dec. Shoes: he is running in the Adidas Boston 12 (rejected in Sep 2026 after left-ankle pain) because the Duramo SL2 is worn out, and the Boston now hurts the outer edge of both feet, probably a bulge pressing in. New daily trainers this week: a running shop, wide fits, a stability model among the ones he tries given the left posterior tibialis history, chosen by comfort.
 
-Third run, Tue 29 Dec (evening, 6°C): 8 of 8, run legs 7:25–8:20/km (average 7:54), faster than the 9:10/km asked for; cadence 173–175; full warm-up and cool-down. Run legs ended at about 151, 147, 156, 155, 159, 157, 157 and 166 bpm: level from the third to the seventh at about 8:20/km, then a fast last one at 7:30/km. For comparison, they ended at 139 rising to 168 on Wed 23 Dec, and at about 145 for the 9:10/km reps on Fri 25 Dec. Heart rate lags by more than a minute, so on short run legs control the start by pace (9:00/km or slower) and aim to end at about 145. The left ankle and shin (the side injured in 2026) started hurting the same day, so running is paused from Wed 30 Dec: easy bike and the isometric inversion holds instead, no dance or boxing. Earliest return Sun 3 Jan with 5 × (2 min run + 1 min walk), only after two mornings in a row at 0–1/10, pain-free walking and calf raises, and in new shoes, never the Boston 12. First 3-minute run legs planned for Thu 7 Jan. Refer to the orthopaedist if it is not clearly better by Mon 4 Jan, and before any run for pain at one spot on the bone, pain at rest or at night, swelling or a limp.
+Third run, Tue 29 Dec (evening, 6°C): 8 of 8, run legs 7:25–8:20/km (average 7:54), faster than the 9:10/km asked for; cadence 173–175; full warm-up and cool-down. Run legs ended at about 151, 147, 156, 155, 159, 157, 157 and 166 bpm: level from the third to the seventh at about 8:20/km, then a fast last one at 7:30/km. For comparison, they ended at 139 rising to 168 on Wed 23 Dec, and at about 145 for the 9:10/km reps on Fri 25 Dec. Heart rate lags by more than a minute, so on short run legs control the start by pace (9:00/km or slower) and aim to end at about 145. That run was in the Boston 12. The left ankle and shin started hurting the same day, so running is paused from Wed 30 Dec. One day later the ankle was quiet and walking didn't hurt, but there was one sore point on the left shin and pain low in the right calf, at the transition to the Achilles tendon (the same right-side spot as on 22 Sep, from protecting the left). No running, including the running analysis, until an orthopaedist has looked at the shin (call on Mon 4 Jan; ask about an MRI, insoles and physiotherapy). Until then easy bike, calf-safe strength and the isometric inversion holds, only if they don't hurt; no dance, boxing, skating, bouldering, calf raises or calf stretching. The plan's dates move once running is cleared. Refer to 116117 for pain at rest or at night, pain when walking, or a swollen, warm or red calf; 112 with breathlessness or chest pain.
 
 Priorities, in order: reach the start line healthy, finish, then improve the time.
 
@@ -2858,7 +2885,7 @@ function AICoachCard(){
     if(!input.trim()) return;
     setLoading(true); setError(null); setResponse(null);
 
-    const prompt = `You are a running coach helping a second-year runner train for the Berlin Marathon on 26 September 2027, starting with run/walk and building to running without stopping (5 km by 14 February 2027). Running is paused from 30 December 2026 because of left ankle and shin pain; earliest short run 3 January. The user is on week ${currentWeek} of ${WEEKS.length}. Background: finished a half marathon in 2:55 in October 2026; history of left posterior tibialis tendinopathy and overuse injuries after big jumps in load; cross-trains with dance, boxing, ice skating and bouldering. Trains in Berlin with an Apple Watch Ultra 4 (wrist heart rate; max HR 195; easy runs under ~145).
+    const prompt = `You are a running coach helping a second-year runner train for the Berlin Marathon on 26 September 2027, starting with run/walk and building to running without stopping (5 km by 14 February 2027). Running is paused since 30 December 2026 (one sore point on the left shin, pain low in the right calf) until an orthopaedist has looked at it. The user is on week ${currentWeek} of ${WEEKS.length}. Background: finished a half marathon in 2:55 in October 2026; history of left posterior tibialis tendinopathy and overuse injuries after big jumps in load; cross-trains with dance, boxing, ice skating and bouldering. Trains in Berlin with an Apple Watch Ultra 4 (wrist heart rate; max HR 195; easy runs under ~145).
 
 Analyse the health data below and respond in exactly this structure:
 **Assessment** — 2-3 honest sentences about their current state.
